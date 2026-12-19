@@ -1,0 +1,25 @@
+// `vulpine/delegate/1`'s signed record, as reach_iroh's delegate module (src/delegate.rs) writes and reads it. Integers are little-endian (Vest's default).
+// What this cannot say, and the hand-written decoder also checks: that the three keys are Ed25519 points, and that a
+// service name is ASCII letters, digits, '-' or '_'. The fuzz target adds those two checks beside this parser.
+
+// "vulpine-delegate:1" and a zero byte.
+const DOMAIN: [u8; 19] = [0x76, 0x75, 0x6c, 0x70, 0x69, 0x6e, 0x65, 0x2d, 0x64, 0x65, 0x6c, 0x65, 0x67, 0x61, 0x74, 0x65, 0x3a, 0x31, 0x00]
+
+delegation = {
+    const domain: DOMAIN,
+    signer: [u8; 32],
+    ephemeral: [u8; 32],
+    audience: [u8; 32],
+    @alpn_len: u8 | 1..32,
+    alpn: [u8; @alpn_len],
+    @service_len: u8 | 0..64,
+    service: [u8; @service_len],
+    issued_at: u64,
+    not_after: u64,
+    nonce: [u8; 16],
+}
+
+signed_delegation = {
+    record: delegation,
+    signature: [u8; 64],
+}

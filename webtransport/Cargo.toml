@@ -1,0 +1,52 @@
+# The WebTransport door: the door a browser dials. It ends WebTransport over
+# HTTP/3, runs the door hello (`reach_core::door`) and hands an admitted session out as a
+# `reach_core::session::Session`, so every protocol written on that seam runs through it unchanged.
+
+[package]
+name = "reach_webtransport"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.91"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/voidfab/reach"
+publish = false
+description = "Reach's WebTransport door: an HTTP/3 WebTransport listener behind the door hello, and a native client route for it. Sessions are reach_core sessions."
+
+[lib]
+name = "reach_webtransport"
+path = "src/lib.rs"
+
+[dependencies]
+# The seam traits, the door hello and its Ed25519 check (`attest` carries ring).
+reach_core = { path = "../core", features = ["session", "attest"] }
+# WebTransport over HTTP/3. MIT OR Apache-2.0, moq-dev. Pinned exactly to 0.4.5,
+# published 2026-11-03: the newest release fourteen days old when it was pinned. It sits on `noq` 1 (1.7 since the
+# post-quantum key exchange), the QUIC stack
+# iroh 1.7.0 already brings, so a helper that links this door still links one QUIC implementation. `ring` and not the
+# default `aws-lc-rs`: the provider every reach crate uses.
+web-transport-noq = { version = "=0.4.5", default-features = false, features = ["ring"] }
+# The door's short-lived certificate (ECDSA P-256, under fourteen days: what a browser accepts by hash). Already in
+# reach_iroh's lock at this version.
+rcgen = { version = "0.14.10", default-features = false, features = ["crypto", "ring"] }
+# SHA-256 of the certificate and the hello's nonce. In every reach lock.
+ring = "0.17.14"
+# rcgen's validity fields are `time` values. In reach_iroh's lock.
+time = "0.3"
+tokio = { version = "1.54", features = ["macros", "rt", "sync", "time"] }
+# The door's address as a client names it. In reach_iroh's lock.
+url = "2.5"
+
+[dev-dependencies]
+# The conformance kit: the door passes it before anything serves it.
+reach_kit = { path = "../kit" }
+# The tests speak raw WebTransport to send the door what the route never would.
+url = "2.5"
+tokio = { version = "1.54", features = ["macros", "rt-multi-thread", "sync", "time"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"

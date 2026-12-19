@@ -1,0 +1,88 @@
+# The iroh adapter's own decoders, each reading bytes a peer sent: the voice
+# datagram header and frame, the voice and MCP hellos and answers, the media and control stream framing, the Opus
+# packets the uplink and the jitter buffer decode, a signed delegation, a presence beat, the brain's launch line and
+# the invitation a person pastes. The targets in reach_core's fuzz folder cover reach_core only; these cover what is
+# decoded in reach_iroh.
+# cargo-fuzz's layout, as reach_core's fuzz folder: a workspace of its own, so no cargo command of the adapter builds
+# it, and a Cargo.lock that is not committed (copy the workspace's Cargo.lock in first, so the fuzzed versions are
+# the shipped ones plus libfuzzer-sys). Build and run with `cargo +nightly fuzz`. `blobs` and `piv` are left out: neither decodes a peer's bytes in our code.
+[package]
+name = "reach_iroh-fuzz"
+version = "0.0.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/voidfab/reach"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+reach_iroh = { path = "..", default-features = false, features = ["voice"] }
+reach_core = { path = "../../core", features = ["attest", "session"] }
+# Already in the adapter's lock at these versions: the key type a beat and a delegation are signed with, the
+# buffer a datagram arrives in, and JSON for the round trips.
+iroh-base = { version = "=1.7.0", default-features = false, features = ["key", "relay"] }
+bytes = "1.7"
+serde_json = "1"
+
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "reach_voice_frames"
+path = "fuzz_targets/reach_voice_frames.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "reach_voice_control"
+path = "fuzz_targets/reach_voice_control.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "reach_voice_media"
+path = "fuzz_targets/reach_voice_media.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "reach_mcp"
+path = "fuzz_targets/reach_mcp.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "reach_signed"
+path = "fuzz_targets/reach_signed.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "reach_lines"
+path = "fuzz_targets/reach_lines.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "reach_services"
+path = "fuzz_targets/reach_services.rs"
+test = false
+doc = false
+bench = false
+
+# A blob pack's label and file names, and the base64url of an MCP project tag and resume secret.
+[[bin]]
+name = "reach_names"
+path = "fuzz_targets/reach_names.rs"
+test = false
+doc = false
+bench = false

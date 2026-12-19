@@ -1,0 +1,43 @@
+# What a device or a gateway reads from the network before any trust: the pairing door's JSON lines and its
+# handshake, a DNS-SD TXT record from a browse, and the reach helper's pairing answer.
+# cargo-fuzz's layout: a workspace of its own, so no workspace cargo command builds it, and a Cargo.lock that is not
+# committed (copy the workspace's Cargo.lock in first to build on the same pins). Build and run with
+# `cargo +nightly fuzz`.
+[package]
+name = "reach_nearby-fuzz"
+version = "0.0.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/voidfab/reach"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+reach_nearby = { path = "..", features = ["door", "pair"] }
+
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "door_lines"
+path = "fuzz_targets/door_lines.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "txt_record"
+path = "fuzz_targets/txt_record.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pair_answer"
+path = "fuzz_targets/pair_answer.rs"
+test = false
+doc = false
+bench = false

@@ -1,0 +1,29 @@
+[package]
+name = "reach_dnssd"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.91"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/voidfab/reach"
+publish = false
+description = "Reach discovery over DNS-SD: the record a reach helper advertises, and a browse that lists it, through the system's own responder. No socket of its own, no async runtime."
+
+[lib]
+name = "reach_dnssd"
+path = "src/lib.rs"
+
+[dependencies]
+# The contract: `Discovery`, `Browse`, `Found`, `Hint` and the route words.
+reach_core = { path = "../core", features = ["session"] }
+# `poll` on the responder's own descriptors (macOS and iOS only). The version every reach lock already holds.
+libc = "0.2"
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "warn"
+# `cargo kani` builds the proof harnesses under `cfg(kani)`; cargo-fuzz builds under `cfg(fuzzing)`.
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)", "cfg(fuzzing)"] }
+
+[lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"

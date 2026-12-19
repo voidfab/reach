@@ -1,0 +1,51 @@
+# The WebRTC door: the door a browser dials with data channels when it has no
+# WebTransport. It ends ICE, DTLS and SCTP on one UDP port with no signaling server, runs the door hello
+# (`reach_core::door`) and hands an admitted session out as a `reach_core::session::Session`.
+
+[package]
+name = "reach_webrtc"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.91"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/voidfab/reach"
+publish = false
+description = "Reach's WebRTC door: data channels over ICE-lite, DTLS and SCTP on one UDP port, behind the door hello. Sessions are reach_core sessions."
+
+[lib]
+name = "reach_webrtc"
+path = "src/lib.rs"
+
+[dependencies]
+# The seam traits, the door hello and its Ed25519 check (`attest` carries ring).
+reach_core = { path = "../core", features = ["session", "attest"] }
+# The WebRTC stack. MIT OR Apache-2.0, algesten. Pinned exactly to 0.25.0,
+# published 2026-11-03: the newest release fourteen days old when it was pinned. Sans-IO: it opens no socket and
+# names no runtime, so the door feeds it from its own UDP socket. No default features: its default crypto backend
+# is `aws-lc-rs` (a C library build), and its pure-Rust backend crate pulls `aws-lc-rs` in again through dimpl's
+# `rcgen` feature. The door carries its own provider instead (src/crypto.rs).
+str0m = { version = "=0.25.0", default-features = false }
+# DTLS, the crate str0m itself uses (same author; MIT OR Apache-2.0; 0.9.0, published 2026-10-25). Named here to
+# turn on its RustCrypto backend and nothing else: no `aws-lc-rs`, no `rcgen`. That backend needs `x25519-dalek`
+# (BSD-3-Clause), the one license exception accepted for this crate; `curve25519-dalek`, same license, is already
+# in the helper's lock through iroh.
+dimpl = { version = "=0.9.0", default-features = false, features = ["rust-crypto"] }
+# STUN's HMAC-SHA1, the certificate's SHA-256 and the hello's nonce. In every reach lock.
+ring = "0.17.14"
+# The native client's own DTLS certificate (ECDSA P-256, self-signed). Already in reach_iroh's lock at this
+# version. The door makes no certificate: it is handed the ones it serves.
+rcgen = { version = "0.14.10", default-features = false, features = ["crypto", "ring"] }
+tokio = { version = "1.54", features = ["macros", "net", "rt", "sync", "time"] }
+
+[dev-dependencies]
+# The conformance kit: the door passes it before anything serves it.
+reach_kit = { path = "../kit" }
+tokio = { version = "1.54", features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"

@@ -1,0 +1,7 @@
+# What cargo-fuzz leaves here. No lock is kept: a fuzz build resolves its own (copy the workspace's lock in
+# first to build on the same pins).
+target/
+corpus/
+artifacts/
+coverage/
+Cargo.lock

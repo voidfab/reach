@@ -1,0 +1,4 @@
+# The toolchain the workspace is built and checked with (the manifests' `rust-version` is the same release).
+[toolchain]
+channel = "1.91.0"
+components = ["rustfmt", "clippy"]

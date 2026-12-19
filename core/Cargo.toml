@@ -1,0 +1,43 @@
+[package]
+name = "reach_core"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "The reach contract: protocol words, roles, grants and close codes shared by every reach carrier, door and client. No network code."
+
+[lib]
+name = "reach_core"
+path = "src/lib.rs"
+
+[dependencies]
+# The paired row's role and grants are stored and read as JSON by the adapters. serde 1 at the version
+# reach_iroh's lock already holds: nothing new is vetted for it.
+serde = { version = "1", features = ["derive"] }
+
+# Feature `attest` only: the pairing attestation's statement hash and signature check (Ed25519, ECDSA P-256). Both are
+# the versions reach_iroh's lock already holds for the same job, so nothing new is vetted.
+blake3 = { version = "1.8", optional = true }
+ring = { version = "0.17.14", optional = true }
+
+# Feature `session` only: datagram payloads are `bytes::Bytes`, so a frame crosses the trait without a copy. The version
+# reach_iroh's lock already holds. A byte buffer, no I/O.
+bytes = { version = "1.7", optional = true }
+
+[features]
+default = []
+# The Route, Session, Listener and Discovery traits. Off by default, so a crate that only needs the words links no
+# buffer crate.
+session = ["dep:bytes"]
+# The pairing attestation: `attest::{statement, Signed, AttestPolicy, Attester}`. Off by default, so a crate that only
+# needs the words and the accept rule links no cryptography.
+attest = ["dep:blake3", "dep:ring"]
+
+[dev-dependencies]
+# The roles tests round-trip a role through JSON. Tests only.
+serde_json = "1"
+
+[lints]
+workspace = true

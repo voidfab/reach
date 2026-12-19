@@ -1,0 +1,136 @@
+[package]
+name = "reach_iroh"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.91"
+publish = false
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/voidfab/reach"
+description = "Reach over iroh: the iroh route, pairing and the paired-key accept rule, the gateway-side endpoint that serves paired protocols, presence, hop, discovery and the voice codec"
+
+[lib]
+name = "reach_iroh"
+path = "src/lib.rs"
+
+# The carrier library alone: a helper binary, the relay door's glue and the browser doors live in a crate of their
+# own that takes this one by path. Nothing here names a relay crate or a binary.
+
+[dependencies]
+# The reach contract crate (protocol words, roles, grants, close codes), by path from the
+# library workspace. It brings no package: serde, under `attest` blake3 and ring, and under `session` bytes are already in this lock.
+reach_core = { path = "../core", features = ["attest", "session"] }
+# The helper's DNS-SD record and the browse that lists it, through the system's own responder (libc
+# only: no socket of its own, no runtime).
+reach_dnssd = { path = "../dnssd" }
+# iroh, pinned exactly. The pin
+# moved to 1.7.0 (published 2026-12-10) on the day it shipped, waiving the rule of pinning only releases at least fourteen days old for the
+# post-quantum key exchange: `tls-ring-ml-kem` keeps ring as the TLS provider and adds RustCrypto's `ml-kem` (and
+# the few packages it brings) for the hybrid X25519MLKEM768 group, offered first. Default features off: no
+# portmapper (no UPnP / NAT-PMP probing of the LAN gateway), no metrics.
+iroh = { version = "=1.7.0", default-features = false, features = ["tls-ring-ml-kem", "unstable-custom-transports"] }
+# The same-host path is iroh's custom-transport seam (`unstable-custom-transports`, a feature of
+# the pinned crate that only exposes API; endpoints without a custom transport behave exactly as before) carrying QUIC
+# over a Unix datagram socket. Its trait signatures name types from three crates already in this lock through iroh
+# (iroh-base's CustomAddr, n0-watcher's Watchable, noq-udp's RecvMeta), pinned to the versions iroh 1.7.0 asks for;
+# socket2 (also already in the lock) raises the socket buffers macOS keeps tiny for Unix datagrams. No new package.
+iroh-base = { version = "=1.7.0", default-features = false, features = ["key", "relay"] }
+n0-watcher = "1.0"
+# Getifaddrs for the interface table (`answering`). Already in this lock through iroh's own tree: no new package.
+libc = "0.2"
+noq-udp = { version = "1.7", default-features = false }
+# `pq` reads the negotiated key-exchange group from noq's rustls handshake data and builds the
+# `require` provider from rustls' CryptoProvider. Both were already in this lock through iroh's own tree: no new package.
+noq = { version = "1.7", default-features = false }
+rustls = { version = "0.23", default-features = false }
+socket2 = "0.6"
+# The brain feature adds `process`: the host's `brain serve` spawns the brain per session. A
+# feature of a crate already in the lock, no new package.
+tokio = { version = "1.54", features = ["io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
+# The helper's files. All three were already in this crate's lock through iroh's own tree
+# (blake3 hashes an invitation token so the token itself is never stored; serde/serde_json write the 0600 JSON files).
+blake3 = "1.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# Both already in this crate's lock through iroh's own tree, so nothing new is
+# fetched or built. ring, iroh's TLS provider here (`tls-ring`), seals the helper's
+# key (ChaCha20-Poly1305 under an HKDF-SHA256 key from the YubiKey's HMAC response) and verifies attestations (Ed25519,
+# ECDSA P-256); zeroize wipes the HMAC response and the unsealed bytes.
+ring = "0.17.14"
+zeroize = "1.8"
+# Fleet presence, one signed beat per paired machine on one gossip topic per home. iroh-gossip
+# is pinned to the newest release at least fourteen days old when it was pinned: 0.101.0, published 2026-06-15 (0.102.0
+# is from 2026-11-03, too new); it asks for `iroh ^1`, so it builds against this crate's exact iroh pin
+# (`=1.7.0`); license `MIT/Apache-2.0` (read on crates.io 2026-11-05). Default features off (no metrics); `net` is the
+# endpoint-backed actor. New packages it brings beyond iroh's own tree: irpc, irpc-derive, futures-concurrency and hex. bytes and n0-future were already in this crate's lock through iroh.
+iroh-gossip = { version = "=0.101.0", default-features = false, features = ["net"] }
+bytes = "1.7"
+n0-future = "0.3"
+# `--path-log` is a small `tracing::Subscriber` over iroh's own path and hole-punching events.
+# tracing (0.1.44) is already in this lock and built through iroh and noq, so no new package is fetched or built.
+tracing = { version = "0.1.44", default-features = false, features = ["std"] }
+# Asset packs between paired machines over `vulpine/blobs/1`, behind `[reach] blobs = false`.
+# iroh-blobs is pinned to the newest release at least fourteen days old when it was pinned: 0.103.1, published
+# 2026-10-06 (0.104.0 is from 2026-10-28 and 0.104.1 from 2026-11-04, too new; 0.103.0 is YANKED: a peer could push into
+# the provider's store, fixed in 0.103.1 by "Respect the per-request-type modes in EventMask"). It asks for `iroh ^1`, so
+# it builds against this crate's exact iroh pin (`=1.7.0`); license `MIT OR Apache-2.0` (read on crates.io 2026-11-06). Default features
+# off (no irpc-over-QUIC rpc, no metrics); `fs-store` is the redb-backed store that keeps a cut transfer's verified
+# chunks so a second fetch asks only for what is missing. It brings a few new packages, each read before the pin.
+# Optional, behind the `blobs` feature below (on by default), so a library user that moves no packs keeps it out.
+iroh-blobs = { version = "=0.103.1", default-features = false, features = ["fs-store"], optional = true }
+
+# The Opus codec at the reach edges,
+# behind the `voice` feature below (off by default, so a default build compiles none of it). opurs
+# 0.3.0: pure-Rust Opus, bit-exact with libopus 1.6.1, BSD-3-Clause. It is not on crates.io, so the pin is
+# the exact git revision reviewed for this pin (`main` at 0.3.0, 2026-05-02). Features: `simd` only (its
+# default; NEON on aarch64, SSE/AVX on x86, picked at run time through cpufeatures); no DNN (deep PLC, DRED, OSCE) and
+# none of its weights, no `tools` (the vendored C libopus is never built).
+opurs = { git = "https://github.com/dignifiedquire/opurs", rev = "f0f8941dcc1836a4564cb12f0d3fbe4c0b0c5a6a", default-features = false, features = ["simd"], optional = true }
+# The helper's bridge is an ordinary WebSocket client of the gateway's loopback ws port.
+# tokio-websockets 0.13 is already in this lock and built through iroh-relay's own client (same features: client,
+# getrandom, rand, sha1_smol), so the `voice` feature fetches and builds no new package. Plain ws to loopback only: no
+# TLS feature is asked for here.
+# The client's relay is the loopback Client Core's WebSocket server, so `server` joins `client`; it
+# needs only base64, http and httparse, which `client` already builds: no new package.
+tokio-websockets = { version = "0.13", default-features = false, features = ["client", "server", "getrandom", "rand", "sha1_smol"], optional = true }
+
+# The `yk-piv` sealer talks to the YubiKey's PIV application over the
+# smart-card interface (CCID), which macOS does not gate behind Input Monitoring the way it gates the OTP HID interface
+# `yk-hmac` needs. pcsc wraps the system's PC/SC (PCSC.framework on macOS; no daemon to install). Pinned to the newest
+# release at least fourteen days old: 2.9.0 (2024-12-14), license MIT; it brings pcsc-sys 1.3.0 (MIT) and, as
+# pcsc-sys's build dependency for non-Apple hosts, pkg-config (MIT/Apache-2.0); bitflags was already in this lock
+# (read on crates.io 2026-11-06). macOS only: elsewhere `yk-piv` refuses plainly and nothing links libpcsclite.
+# To undo: `[reach] sealer` stays "yk-hmac" (yk-piv is unused unless configured); then drop this table.
+# Optional, behind the `piv` feature below (on by default), so a library user with no custody keeps it out.
+[target.'cfg(target_os = "macos")'.dependencies]
+pcsc = { version = "=2.9.0", optional = true }
+
+[features]
+# Every endpoint binds IPv4 loopback only (and the helper's pinned port on both loopbacks). Never on in a
+# product build: this crate and its clients' tests enable it through a dev-dependency, so only cargo test does.
+loopback-only = []
+# `blobs` and `piv` are on by default, so every helper built on this crate has `blobs share|fetch` and
+# the `yk-piv` sealer. A library user that needs neither (a phone app) sets `default-features = false` and keeps
+# iroh-blobs and pcsc out of its lock. To undo: revert (both back to unconditional dependencies).
+default = ["blobs", "piv"]
+# Asset packs over `vulpine/blobs/1` (`blobs::Provider`, `blobs::fetch`, the host's `blobs share|fetch`). Without
+# it `[reach] blobs = true` stops the helper at start and `blobs share|fetch` refuse.
+blobs = ["dep:iroh-blobs"]
+# The `yk-piv` sealer over macOS's PC/SC. Without it (or off macOS) `yk-piv` refuses plainly.
+piv = ["dep:pcsc"]
+# The Opus encoder and decoder pair of `vulpine/voice/1` (`voice::opus`), the helper's gateway bridge
+# (`voice::bridge`), which `[reach] voice = true` needs (a build without the feature refuses to start with it), and the
+# client relay's media leg (`voice::client`, `voice::jitter`, the host's `voice relay`).
+# To undo: `[reach] voice = false`; then drop the feature and the dependencies.
+voice = ["dep:opurs", "dep:tokio-websockets"]
+
+[dev-dependencies]
+# This crate's own tests bind loopback only (a self dev-dependency turns the feature on for `cargo test`).
+reach_iroh = { path = ".", features = ["loopback-only"] }
+# The conformance kit this adapter passes (tests/kit.rs). A path crate from the library
+# workspace with one dependency, reach_core: no new package.
+reach_kit = { path = "../kit" }
+# `test-utils` brings iroh's local dev relay (`iroh::test_utils::run_relay_server`: an iroh-relay server on loopback
+# with a self-signed certificate) and `CaTlsConfig::insecure_skip_verify` for it. Tests only.
+iroh = { version = "=1.7.0", default-features = false, features = ["tls-ring-ml-kem", "test-utils", "unstable-custom-transports"] }
+tokio-tungstenite = "0.30"
+futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }

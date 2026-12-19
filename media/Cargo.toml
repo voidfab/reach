@@ -1,0 +1,25 @@
+[package]
+name = "reach_media"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "Media riders for reach: AES67-style L24/L16 RTP audio and fragmented video frames over a session's datagrams. No vendor SDK, no network code."
+
+[lib]
+name = "reach_media"
+path = "src/lib.rs"
+
+[dependencies]
+# The session seam the riders ride on, and its `bytes::Bytes` datagrams. Nothing else: no runtime, no socket, no
+# vendor SDK (NDI and Dante bridges live outside the library).
+reach_core = { path = "../core", features = ["session"] }
+
+[dev-dependencies]
+# The in-memory carrier, `block_on` and the fault model, for the loopback tests. Tests only.
+reach_kit = { path = "../kit" }
+
+[lints]
+workspace = true

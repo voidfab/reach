@@ -1,0 +1,47 @@
+# The dependency policy: a dependency may carry any OSI-approved permissive license; copyleft is refused. The
+# library's own code is MIT OR Apache-2.0. Run `cargo deny check` at the workspace root.
+[graph]
+all-features = true
+
+[advisories]
+yanked = "deny"
+# An unmaintained crate is a finding when this workspace names it; the iroh stack's own (paste, chrono, pin-utils,
+# proc-macro-error, atomic-polyfill) are reported upstream, not refused here.
+unmaintained = "workspace"
+
+[licenses]
+# Permissive and OSI-approved. Anything not listed (GPL, LGPL, AGPL, MPL, EUPL, OSL, CDDL, SSPL, BUSL, FSL, ...) is
+# refused, as is a crate whose license cargo-deny cannot read.
+allow = [
+  "MIT",
+  "MIT-0",
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "ISC",
+  "Zlib",
+  "Unicode-3.0",
+  "Unicode-DFS-2016",
+  "Unlicense",
+  "0BSD",
+  "BSL-1.0",
+  # Not a software license but a permissive data license (the Mozilla root store data webpki-roots ships).
+  "CDLA-Permissive-2.0",
+]
+confidence-threshold = 0.9
+# The list is the policy, not an inventory: an allowed license no dependency carries today is fine.
+unused-allowed-license = "allow"
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+# A path dependency (the workspace's own members) is not a wildcard.
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+# The one git source: the pure-Rust Opus codec behind reach_iroh's optional `voice` feature (not on crates.io).
+allow-git = ["https://github.com/dignifiedquire/opurs"]

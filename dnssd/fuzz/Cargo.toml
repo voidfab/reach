@@ -1,0 +1,31 @@
+# What a DNS-SD browse reads from the local network before anything is dialed: the TXT rdata
+# (`parse_rdata`), the resolved record (`found_of`) and the SRV host (`local_host_ok`, reached through its
+# `cfg(fuzzing)` door). Anything on the network can answer a browse, so all three are a stranger's bytes.
+# cargo-fuzz's layout, as reach_core's fuzz folder: a workspace of its own, so no cargo command of the adapter builds
+# it, and a Cargo.lock that is not committed (copy the workspace's Cargo.lock in first to build on the same pins).
+# Build and run with `cargo +nightly fuzz`.
+[package]
+name = "reach_dnssd-fuzz"
+version = "0.0.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/voidfab/reach"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+reach_dnssd = { path = ".." }
+reach_core = { path = "../../core", features = ["session"] }
+
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "reach_dnssd_txt"
+path = "fuzz_targets/reach_dnssd_txt.rs"
+test = false
+doc = false
+bench = false

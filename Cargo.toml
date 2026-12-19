@@ -1,0 +1,31 @@
+# The reach workspace: one lock for every crate. Each folder is one crate; the fuzz, oracle and format-proof crates
+# keep workspaces of their own.
+[workspace]
+resolver = "3"
+members = ["core", "kit", "media", "client", "dnssd", "webtransport", "webrtc", "iroh", "nearby"]
+exclude = ["core/fuzz", "dnssd/fuzz", "iroh/fuzz", "iroh/fuzz_oracle", "iroh/vest_formats", "nearby/fuzz"]
+
+[workspace.package]
+edition = "2021"
+rust-version = "1.91"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/voidfab/reach"
+publish = false
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+# `cargo kani` builds the proof harnesses under `cfg(kani)`; cargo-fuzz builds under `cfg(fuzzing)`.
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)", "cfg(fuzzing)"] }
+
+[workspace.lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+
+# The Opus codec (iroh's `voice` feature) runs optimized in test builds. The voice tests' timing bounds (round trip p95
+# 60 ms, gaps 60 ms) are the release build's (an encode takes about 0.15 ms per 20 ms frame there), but at opt-level 0
+# an encode took 5-9 ms, so a helper session loop fell behind real time whenever the host was busy. opt-level never
+# changes Rust's float or integer results (no fast-math), and debug assertions stay on. Cargo reads profiles only from
+# the root manifest, so the override is here.
+[profile.dev.package.opurs]
+opt-level = 3

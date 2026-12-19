@@ -1,0 +1,19 @@
+// A presence beat, as reach_iroh's presence module (src/presence.rs) writes and reads it. Integers are little-endian (Vest's default).
+// What this cannot say, and the hand-written decoder also checks: the signature, and that the label is one the
+// paired list takes (letters, digits, spaces, '-', '_', '.', no space at either end).
+
+beat_body = {
+    const version: u8 = 1,
+    signer: [u8; 32],
+    sent_at: u64,
+    rtt_ms: u32,
+    role: u8 | 0..2,
+    route: u8 | 0..2,
+    @label_len: u8 | 1..64,
+    label: [u8; @label_len],
+}
+
+beat = {
+    body: beat_body,
+    signature: [u8; 64],
+}

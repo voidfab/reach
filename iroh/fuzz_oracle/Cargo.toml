@@ -1,0 +1,38 @@
+# The hand-written decoders of two signed formats, the delegation record and the
+# presence beat, fuzzed against decoders Vest generated from a description of each (../vest_formats). Same bytes in, same
+# answer out. A folder of its own, apart from reach_iroh's `fuzz`, so that folder's targets keep building if Vest
+# or Verus moves. cargo-fuzz's layout: a workspace of its own and a Cargo.lock that is not committed
+# (copy the workspace's Cargo.lock in first, so the fuzzed decoders are the shipped ones;
+# cargo adds libfuzzer-sys, vest_lib, vstd and the verus_* crates those two bring). Build and run with
+# `cargo +nightly fuzz`.
+[package]
+name = "reach_iroh-fuzz-oracle"
+version = "0.0.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/voidfab/reach"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+reach_iroh = { path = "..", default-features = false }
+reach_core = { path = "../../core", features = ["attest", "session"] }
+# Beside this folder, not inside it: a workspace of its own (Verus checks it alone), and cargo takes a nested one
+# for a second root of this workspace.
+reach_formats_vest = { path = "../vest_formats" }
+vest_lib = "=0.2.3"
+# Already in the adapter's lock at this version: the key a beat is signed with.
+iroh-base = { version = "=1.7.0", default-features = false, features = ["key", "relay"] }
+
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "reach_signed_oracle"
+path = "fuzz_targets/reach_signed_oracle.rs"
+test = false
+doc = false
+bench = false

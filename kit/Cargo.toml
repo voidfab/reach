@@ -1,0 +1,21 @@
+[package]
+name = "reach_kit"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "The reach conformance kit: the rules every reach carrier and door passes, and an in-memory carrier. No runtime, no network code."
+
+[lib]
+name = "reach_kit"
+path = "src/lib.rs"
+
+[dependencies]
+# The contract and its seam traits. Nothing else: the kit awaits the carrier's own futures and names no runtime, so
+# an adapter runs it under whatever executor its tests already use.
+reach_core = { path = "../core", features = ["session"] }
+
+[lints]
+workspace = true

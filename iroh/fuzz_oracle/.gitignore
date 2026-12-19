@@ -1,0 +1,6 @@
+# As the other fuzz folders: what cargo-fuzz leaves here, and no kept lock.
+target/
+corpus/
+artifacts/
+coverage/
+Cargo.lock

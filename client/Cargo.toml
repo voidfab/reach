@@ -1,0 +1,44 @@
+[package]
+name = "reach_client"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.91"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/voidfab/reach"
+publish = false
+description = "The one crate a reach client links: connect() over the routes it registers, the staggered route race and the reconnect policy. Adapters are features."
+
+[lib]
+name = "reach_client"
+path = "src/lib.rs"
+
+[dependencies]
+reach_core = { path = "../core", features = ["session"] }
+# The iroh adapter (adapters are the consumer's feature list). Off by default, so a client that names no
+# adapter links no network crate. Default features off: the adapter's `blobs` and `piv` stay out of a client's graph.
+reach_iroh = { path = "../iroh", default-features = false, optional = true }
+
+# DNS-SD discovery: the system's responder through libc; no socket of its own, no runtime.
+reach_dnssd = { path = "../dnssd", optional = true }
+
+[features]
+default = []
+# `reach_client::dnssd`: browse the local network for a gateway's record.
+dnssd = ["dep:reach_dnssd"]
+# The iroh route for a paired client: pairing, the record, the dial and its recovery (`reach_client::iroh`).
+iroh = ["dep:reach_iroh"]
+# `vulpine/voice/1` for a client (`reach_client::voice`). The protocol's code still lives in the adapter crate.
+voice = ["iroh", "reach_iroh/voice"]
+# The adapter's loopback-only test binds (see reach_iroh's manifest); dev-dependencies only.
+loopback-only = ["iroh", "reach_iroh/loopback-only"]
+
+[dev-dependencies]
+reach_kit = { path = "../kit" }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
