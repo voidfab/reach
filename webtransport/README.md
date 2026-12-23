@@ -1,6 +1,5 @@
 # reach_webtransport
 
-
 Reach's WebTransport door: the way in for a client that cannot open the carrier's own QUIC, which today means a
 browser. The door hello is `reach_core::door`.
 

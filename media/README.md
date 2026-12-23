@@ -1,6 +1,5 @@
 # reach_media
 
-
 Media riders for reach: audio and video carried as a session's datagrams.
 
 - `rider`: the closed table of media riders (`rtp-audio`, `video-frames`) and the format words each offers.

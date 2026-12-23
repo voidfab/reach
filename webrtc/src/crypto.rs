@@ -8,12 +8,12 @@
 //! - DTLS is dimpl on its RustCrypto backend. The wrapper (`Dtls` and `Instance` below) is adapted from
 //!   `src/dtls.rs` of `str0m-rust-crypto` 0.7.0 (<https://github.com/algesten/str0m>, MIT OR Apache-2.0, author
 //!   Martin Algesten; its copyright line is in `THIRD_PARTY_NOTICES.md` at the repository root).
-//!   It differs in three places: no certificate generation (the door is handed its certificate), the server
-//!   cookie stays on, and the debug output hides the session state.
+//!   It differs in four places: no certificate generation (the door is handed its certificate), the server
+//!   cookie stays on, the settings are built once and shared, and the debug output hides the session state.
 //! - SRTP is refused. The door opens data channels only, so no media key is ever used; a cipher made from this
 //!   provider fails every call instead of pretending.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
 use ring::{digest, hmac};
@@ -78,6 +78,35 @@ impl Sha256Provider for Hashes {
     }
 }
 
+/// The DTLS settings every connection with this `mtu` runs on, built once and shared.
+///
+/// `build` self-tests the whole crypto backend each time (key exchanges, signatures, ciphers): milliseconds in a
+/// release build, against a fraction of one for the connection itself. The door makes a connection for every
+/// stranger's first check, on the task that carries all its sessions, so it must not pay that per knock. The
+/// settings hold no secret and no state: each connection draws its own cookie secret and keys.
+fn config(mtu: Option<usize>) -> Result<Arc<dimpl::Config>, CryptoError> {
+    // One entry per MTU in use, and the crate uses one.
+    static BUILT: Mutex<Vec<(Option<usize>, Arc<dimpl::Config>)>> = Mutex::new(Vec::new());
+    let mut built = BUILT.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some((_, config)) = built.iter().find(|(of, _)| *of == mtu) {
+        return Ok(Arc::clone(config));
+    }
+    // The cookie stays on. The door's ICE name and password are public (there is no signaling to hand out a
+    // secret one), so an answered ICE check does not show the peer is at its address; the cookie round trip
+    // does, before the door sends its certificate flight anywhere.
+    let mut builder = dimpl::Config::builder().use_server_cookie(true);
+    if let Some(mtu) = mtu {
+        builder = builder.mtu(mtu);
+    }
+    let config = Arc::new(
+        builder
+            .build()
+            .map_err(|err| CryptoError::Other(format!("dtls config: {err}")))?,
+    );
+    built.push((mtu, Arc::clone(&config)));
+    Ok(config)
+}
+
 #[derive(Debug)]
 struct Dtls;
 
@@ -98,18 +127,7 @@ impl DtlsProvider for Dtls {
             certificate: cert.certificate.clone(),
             private_key: cert.private_key.clone(),
         };
-        // The cookie stays on. The door's ICE name and password are public (there is no signaling to hand out a
-        // secret one), so an answered ICE check does not show the peer is at its address; the cookie round trip
-        // does, before the door sends its certificate flight anywhere.
-        let mut builder = dimpl::Config::builder().use_server_cookie(true);
-        if let Some(mtu) = mtu {
-            builder = builder.mtu(mtu);
-        }
-        let config = Arc::new(
-            builder
-                .build()
-                .map_err(|err| CryptoError::Other(format!("dtls config: {err}")))?,
-        );
+        let config = config(mtu)?;
         let dtls = match dtls_version {
             DtlsVersion::Dtls12 => dimpl::Dtls::new_12(config, certificate, now),
             DtlsVersion::Dtls13 => dimpl::Dtls::new_13(config, certificate, now),
@@ -282,5 +300,22 @@ impl AeadAes256GcmCipher for NoMedia {
         _output: &mut [u8],
     ) -> Result<usize, CryptoError> {
         no_media()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Building the settings self-tests the whole crypto backend, key exchanges included. A stranger's knock must
+    /// not make the door pay for that, or a few hundred knocks a second hold up every session it carries.
+    #[test]
+    fn connections_share_one_self_tested_config() {
+        let first = config(Some(1200)).unwrap();
+        assert!(first.use_server_cookie());
+        assert!(Arc::ptr_eq(&first, &config(Some(1200)).unwrap()));
+        let other = config(Some(1100)).unwrap();
+        assert_eq!((first.mtu(), other.mtu()), (1200, 1100));
+        assert!(Arc::ptr_eq(&first, &config(Some(1200)).unwrap()));
     }
 }

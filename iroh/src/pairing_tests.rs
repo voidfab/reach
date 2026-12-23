@@ -503,7 +503,7 @@ fn a_skipped_rows_label_and_key_are_still_taken_and_it_can_be_revoked() {
             newer_row("tablet", b),
         ]),
     );
-    assert_eq!(store.downgrade().unwrap(), 1);
+    assert_eq!(store.downgrade().unwrap().dropped.len(), 1);
     assert!(store.skipped().unwrap().is_empty());
     assert!(store.row_of(a).unwrap().is_some());
 }
@@ -796,7 +796,7 @@ fn downgrade_writes_version_1_with_client_rows_only() {
         )
         .unwrap();
     redeem_attested(&store, &token, client(), 4).unwrap();
-    assert_eq!(store.downgrade().unwrap(), 1);
+    assert_eq!(store.downgrade().unwrap().dropped.len(), 1);
     let text = fs::read_to_string(store.dir().join(PAIRED_FILE)).unwrap();
     let s3: S3PairedFile = serde_json::from_str(&text).unwrap();
     assert_eq!(s3.version, 1);
@@ -925,7 +925,7 @@ fn a_passkey_row_is_never_read_by_a_carrier_key() {
     // And the relay is never asked to carry one: the allow list holds the gateway alone.
     let wanted = crate::allowlist::wanted(&store, &"ab".repeat(32)).unwrap();
     assert_eq!(wanted.len(), 1); // The rollback to an old helper's file drops every one of them: there they would read as carrier keys.
-    assert_eq!(store.downgrade().unwrap(), 24);
+    assert_eq!(store.downgrade().unwrap().dropped.len(), 24);
     assert!(store.paired().unwrap().is_empty());
 }
 

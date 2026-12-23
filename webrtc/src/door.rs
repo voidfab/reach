@@ -8,8 +8,9 @@ use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
 use reach_core::door::{self, Admit, Answer, Challenge, Verdict, NONCE_BYTES};
+use reach_core::door_relay::plain;
 use reach_core::door_rtc;
-use reach_core::door_seats::{self, Seats};
+use reach_core::door_seats::{self, Seats, Source};
 use reach_core::path::OpenError;
 use reach_core::session::{BoxFuture, Ended, Incoming, Listener, Pipe, Session};
 use reach_core::{close, PeerId};
@@ -39,7 +40,7 @@ pub struct DoorOptions {
     /// again, and there is no way to say "busy" before a connection exists.
     pub hellos_max: usize,
     /// How many of those one source address may hold. A source's next first packet past it ends its
-    /// own oldest hello, so one sender's knocks crowd only itself. A relayed flow is counted by the relay instead.
+    /// own oldest hello, so one sender's knocks crowd only itself. A relayed flow is a source of its own.
     pub hellos_per_source: usize,
     /// From a client's first packet to its DTLS and data channel being up. A knock from an address
     /// that never shakes hands (a forged source cannot) gives its hello up then, whatever `hello_timeout` allows.
@@ -69,7 +70,7 @@ struct Shared {
     cert: Mutex<Cert>,
     random: SystemRandom,
     hellos: Arc<Semaphore>,
-    /// The pending hellos by source address, each with its link so a displaced one can be ended.
+    /// The pending hellos by source, each with its link so a displaced one can be ended.
     seats: Arc<Seats<Arc<Link>>>,
     queue: mpsc::UnboundedSender<RtcSession>,
     admitted: AtomicU64,
@@ -225,18 +226,17 @@ impl Newcomers for Knocks {
         let relayed = Some(from).filter(|from| self.0.options.relayed.contains(from));
         let cert = self.0.cert();
         let (link, queued) = Link::new(true, Arc::clone(&self.0.wake));
-        // A source past its share ends its own oldest hello first, so its newest knock finds a permit; a relayed
-        // flow's source is the relay's local socket, and the relay counts its senders itself.
-        let seat = match relayed {
-            Some(_) => None,
-            None => {
-                let (seat, displaced) = self.0.seats.take(from.ip(), Arc::clone(&link));
-                if let Some(displaced) = displaced {
-                    displaced.close(close::REFUSED, b"displaced");
-                }
-                Some(seat)
-            }
-        };
+        // A source past its share ends its own oldest hello first, so its newest knock finds a permit. A relayed knock's
+        // source is its flow: each client name is a connection of its own, and the relay counts flows only.
+        let source = relayed.map_or_else(|| from.ip().into(), |from| Source::flow(&from));
+        let (seat, displaced) = self.0.seats.take(source, Arc::clone(&link));
+        if let Some(displaced) = displaced {
+            displaced.close(close::REFUSED, b"displaced");
+        }
+        // The flow ended while its hello was being seated, so [`Door::flow_ended`] may not have found it.
+        if relayed.is_some_and(|from| !self.0.options.relayed.contains(&from)) {
+            return None;
+        }
         let permit: OwnedSemaphorePermit = Arc::clone(&self.0.hellos).try_acquire_owned().ok()?;
         let fingerprint = cert.fingerprint();
         link.note_fingerprint(fingerprint);
@@ -382,6 +382,24 @@ impl Door {
                 session.close(close::REFUSED, b"relay gone");
                 closed += 1;
             }
+        }
+        closed
+    }
+
+    /// The relayed flow whose local address was `from` ended: close with `REFUSED` the sessions it carried, which have
+    /// no path left, and the hellos it left unfinished. Asks [`Admit`] nothing, so a flow's end costs no other session
+    /// anything. Returns how many sessions were closed.
+    pub fn flow_ended(&self, from: &SocketAddr) -> usize {
+        let mut closed = 0;
+        for session in self.live() {
+            let carried = session.relayed.is_some_and(|at| plain(&at) == plain(from));
+            if carried && session.link.ended().is_none() {
+                session.close(close::REFUSED, b"relay gone");
+                closed += 1;
+            }
+        }
+        for hello in self.shared.seats.clear(Source::flow(from)) {
+            hello.close(close::REFUSED, b"relay gone");
         }
         closed
     }

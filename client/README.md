@@ -1,6 +1,5 @@
 # reach_client
 
-
 The one crate a reach client links. A client registers the routes it can use (`Routes`) and calls `connect`: a
 staggered race over them, where a route has won only when the protocol's own first exchange succeeded on it (an
 opened session decides nothing; the hello does). `connect_remembered` is the same for a client that remembers which

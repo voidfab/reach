@@ -294,6 +294,12 @@ pub struct Advertised {
     _held: sys::Registration,
 }
 
+// Where nothing can be advertised the type holds nothing, yet a caller still drops it to withdraw the record.
+#[cfg(not(any(target_os = "macos", target_os = "ios")))]
+impl Drop for Advertised {
+    fn drop(&mut self) {}
+}
+
 impl fmt::Debug for Advertised {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("Advertised")

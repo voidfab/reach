@@ -534,13 +534,17 @@ pub(crate) struct SendHalf {
 }
 
 impl SendHalf {
+    /// Why this half is over, if it is: the session ended, or its last byte is written.
+    fn over(&self) -> Option<Ended> {
+        self.link
+            .ended()
+            .or_else(|| self.done.then(|| lost("the stream is finished")))
+    }
+
     /// Why this half cannot write, if it cannot.
     fn refused(&self) -> Option<Ended> {
-        if let Some(ended) = self.link.ended() {
-            return Some(ended);
-        }
-        if self.done {
-            return Some(lost("the stream is finished"));
+        if let Some(over) = self.over() {
+            return Some(over);
         }
         let stopped = self
             .link
@@ -576,9 +580,11 @@ impl SendPipe for SendHalf {
         })
     }
 
+    /// A far side that has stopped reading does not fail this, as on a QUIC stream: it may have left because it
+    /// has every byte it needs, as a client does once it has read the door's verdict.
     fn finish(&mut self) -> Result<(), Ended> {
-        if let Some(refused) = self.refused() {
-            return Err(refused);
+        if let Some(over) = self.over() {
+            return Err(over);
         }
         self.done = true;
         self.link.push(
@@ -689,3 +695,27 @@ impl Drop for RecvHalf {
 #[cfg(test)]
 #[path = "mux_formal_tests.rs"]
 mod formal_tests;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A client that has read the verdict drops the hello's stream, and its `Stop` can reach the door before the
+    /// door finishes that stream. The finish must still succeed: a door that reads it as a cut hello closes the
+    /// client it has just admitted.
+    #[tokio::test]
+    async fn a_reader_that_left_after_the_last_byte_does_not_fail_the_finish() {
+        let (link, _queued) = Link::new(true, Arc::new(Notify::new()));
+        let mut pipe = link.pipe(link.open(false).unwrap());
+        pipe.send.write_all(b"the last byte").await.unwrap();
+        let stream = door_rtc::stream_id(0, false, true);
+        link.on_frame(Frame::Stop { stream, code: 0 }).unwrap();
+        assert_eq!(pipe.send.finish(), Ok(()));
+        // Writing on is still refused, and so is a finish on a session that is over.
+        let refused = pipe.send.write_all(b"more").await;
+        assert!(refused.is_err());
+        let mut late = link.pipe(link.open(false).unwrap());
+        link.end(lost("lost"));
+        assert!(late.send.finish().is_err());
+    }
+}

@@ -1,2 +1,4 @@
 # Build output (cargo, cargo-fuzz).
 target/
+# The tests' scratch folders: a failed or stopped run leaves its generated keys here.
+.t/

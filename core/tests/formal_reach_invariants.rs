@@ -518,12 +518,16 @@ fn prop_hop_and_door_relay_frames_datagrams_and_lane_bounds() {
         assert_eq!(hop::split(&dgram), Some((flow, payload.as_slice())));
         assert_eq!(hop::split(&dgram[..rng.gen_range(5)]), None);
 
-        let dr_frame = match rng.gen_range(3) {
+        let dr_frame = match rng.gen_range(4) {
             0 => door_relay::Frame::Open {
                 flow,
                 kind: *rng.pick(&door_relay::Kind::ALL),
             },
             1 => door_relay::Frame::Gone { flow },
+            2 => door_relay::Frame::Admitted {
+                flow,
+                on: rng.gen_bool(),
+            },
             _ => door_relay::Frame::Packet {
                 flow,
                 bytes: rng.bytes_range(1, door_relay::PACKET_MAX),

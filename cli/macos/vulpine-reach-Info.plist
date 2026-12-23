@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- The Info.plist build.rs links into vulpine-reach's __TEXT,__info_plist section on macOS. The
+     helper runs as a launchd AGENT (gui/<uid>/com.voidfab.vulpine.reach), which macOS 15+ does not exempt from Local
+     Network privacy the way it exempts daemons, root and Terminal or ssh tools (TN3179, "macOS considerations"), and
+     it has no app to answer for it. This section gives the standalone binary the usage string the alert shows.
+     Sign the binary with the identifier CFBundleIdentifier names, so the signature and this plist agree. -->
+<plist version="1.0">
+<dict>
+    <key>CFBundleIdentifier</key>
+    <string>com.voidfab.vulpine.reach</string>
+    <key>CFBundleName</key>
+    <string>vulpine-reach</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleVersion</key>
+    <string>0.1.0</string>
+    <key>NSBonjourServices</key>
+    <array>
+        <string>_vulpine-reach._udp</string>
+    </array>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>vulpine-reach connects your paired devices to this Mac directly over your home network instead of through the relay.</string>
+</dict>
+</plist>

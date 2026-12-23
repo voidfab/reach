@@ -37,6 +37,7 @@ pub use cert::Cert;
 pub use door::{Door, DoorOptions};
 pub use reach_core::door::Admit;
 pub use route::{DoorRoute, Sign};
+pub use session::relayed_from;
 
 /// The word this route and its sessions are reported by.
 pub const ROUTE: &str = reach_core::path::route::WEBRTC;

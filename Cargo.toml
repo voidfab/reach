@@ -2,7 +2,7 @@
 # keep workspaces of their own.
 [workspace]
 resolver = "3"
-members = ["core", "kit", "media", "client", "dnssd", "webtransport", "webrtc", "iroh", "nearby"]
+members = ["core", "kit", "media", "client", "dnssd", "webtransport", "webrtc", "iroh", "nearby", "cli", "door-relay"]
 exclude = ["core/fuzz", "dnssd/fuzz", "iroh/fuzz", "iroh/fuzz_oracle", "iroh/vest_formats", "nearby/fuzz"]
 
 [workspace.package]

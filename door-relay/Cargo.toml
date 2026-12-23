@@ -1,0 +1,49 @@
+# The relay door as its own component: a machine with a public address that passes browsers' sealed packets to the
+# gateway it is paired with. Program `vulpine-door-relay`. Its frames and packet rule come from
+# `reach_core::door_relay`.
+#
+# Small on purpose: it names `reach_core` and nothing else of this repository, in dependencies or dev-dependencies, so
+# a machine can build it quickly. `cli` takes it as a library (the helper's side of the wire, and
+# `vulpine-reach door relay`).
+[package]
+name = "reach_door_relay"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.91"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/voidfab/reach"
+publish = false
+description = "Reach's relay door: passes a browser's sealed packets between public UDP ports and a paired gateway's home doors, over one iroh session. It ends no connection and holds no certificate."
+
+[lib]
+name = "reach_door_relay"
+path = "src/lib.rs"
+
+[[bin]]
+name = "vulpine-door-relay"
+path = "src/main.rs"
+
+[features]
+# Every socket binds IPv4 loopback only. Never on in a product build: this crate's own tests turn it on
+# through a self dev-dependency, and the `cli` crate's `loopback-only` forwards to it.
+loopback-only = []
+
+[dependencies]
+# The frames, the packet rule, the pairing statement and its signature check (`attest`: ring and blake3).
+reach_core = { path = "../core", features = ["attest"] }
+iroh = { version = "=1.7.0", default-features = false, features = ["tls-ring-ml-kem"] }
+bytes = "1.7"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1.54", features = ["io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+
+[dev-dependencies]
+reach_door_relay = { path = ".", features = ["loopback-only"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"

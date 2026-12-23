@@ -7,7 +7,8 @@ use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
 
 use reach_core::door::{self, Answer, Challenge, Verdict, NONCE_BYTES};
-use reach_core::door_seats::{self, Seat, Seats};
+use reach_core::door_relay::plain;
+use reach_core::door_seats::{self, Seat, Seats, Source};
 use reach_core::path::OpenError;
 use reach_core::session::{BoxFuture, Ended, Incoming, Listener, Pipe, Session};
 use reach_core::{close, PeerId};
@@ -38,7 +39,7 @@ pub struct DoorOptions {
     /// How many hellos may be in flight at once. An arrival over it is answered 503 before a session exists.
     pub hellos_max: usize,
     /// How many of those one source address may hold. A source's next arrival past it ends its own
-    /// oldest hello, so one sender's sessions crowd only itself. A relayed flow is counted by the relay instead.
+    /// oldest hello, so one sender's sessions crowd only itself. A relayed flow is a source of its own.
     pub hellos_per_source: usize,
     /// A session that hears nothing for this long is over.
     pub idle_timeout: Duration,
@@ -70,7 +71,7 @@ struct Shared {
     fingerprint: Mutex<[u8; 32]>,
     random: SystemRandom,
     hellos: Arc<Semaphore>,
-    /// The pending hellos by source address, each with its connection so a displaced one can be ended.
+    /// The pending hellos by source, each with its connection so a displaced one can be ended.
     seats: Arc<Seats<noq::Connection>>,
     queue: mpsc::UnboundedSender<WtSession>,
     admitted: AtomicU64,
@@ -156,7 +157,7 @@ impl Shared {
             peer: answer.peer,
             alpn: protocol,
             service: answer.service.clone(),
-            relayed,
+            relayed: relayed.map(Mutex::new),
             runtime: self.runtime.clone(),
         });
         {
@@ -293,20 +294,8 @@ impl Door {
     /// flow is gone (the relay left, or its row was revoked) has no path left, and is closed with `REFUSED`.
     /// Returns how many sessions were closed.
     pub fn recheck(&self) -> usize {
-        let live: Vec<Arc<Inner>> = {
-            let mut live = self
-                .shared
-                .live
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            live.retain(|_, sessions| {
-                sessions.retain(|session| session.strong_count() > 0);
-                !sessions.is_empty()
-            });
-            live.values().flatten().filter_map(Weak::upgrade).collect()
-        };
         let mut closed = 0;
-        for session in live {
+        for session in self.live() {
             let open = session.session.close_reason().is_none();
             let refused = || {
                 self.shared
@@ -316,7 +305,7 @@ impl Door {
                     .is_some()
             };
             let stranded = session
-                .relayed
+                .flow()
                 .is_some_and(|from| !self.shared.options.relayed.contains(&from));
             if open && refused() {
                 session.close(close::REVOKED, b"revoked");
@@ -327,6 +316,37 @@ impl Door {
             }
         }
         closed
+    }
+
+    /// The relayed flow whose local address was `from` ended: close with `REFUSED` the sessions it carries, which have
+    /// no path left, and the hellos it left unfinished. A session that has moved to another flow stays. Asks [`Admit`]
+    /// nothing, so a flow's end costs no other session anything. Returns how many sessions were closed.
+    pub fn flow_ended(&self, from: &SocketAddr) -> usize {
+        let mut closed = 0;
+        for session in self.live() {
+            let carried = session.flow().is_some_and(|at| plain(&at) == plain(from));
+            if carried && session.session.close_reason().is_none() {
+                session.close(close::REFUSED, b"relay gone");
+                closed += 1;
+            }
+        }
+        for hello in self.shared.seats.clear(Source::flow(from)) {
+            hello.close(close::REFUSED.into(), b"relay gone");
+        }
+        closed
+    }
+
+    fn live(&self) -> Vec<Arc<Inner>> {
+        let mut live = self
+            .shared
+            .live
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        live.retain(|_, sessions| {
+            sessions.retain(|session| session.strong_count() > 0);
+            !sessions.is_empty()
+        });
+        live.values().flatten().filter_map(Weak::upgrade).collect()
     }
 
     /// How many sessions the door has admitted so far.
@@ -372,17 +392,26 @@ async fn turn_back(request: wt::Request, status: wt::http::StatusCode) {
     connection.close(0u32.into(), b"");
 }
 
-/// Seat a request's hello by its source address, ending that source's oldest hello when it already
-/// holds its share. A relayed flow's source is the relay's local socket, and the relay counts its senders itself.
+/// Seat a request's hello by its source, ending that source's oldest hello when it already holds its share. A relayed
+/// request's source is its flow: QUIC carries any number of connections on one, and the relay counts flows only.
 fn seat(shared: &Arc<Shared>, request: &wt::Request) -> Option<Seat<noq::Connection>> {
     let connection = request.conn();
     let from = connection
         .path(noq::PathId::ZERO)
-        .and_then(|path| path.remote_address().ok())
-        .filter(|from| !shared.options.relayed.contains(from))?;
-    let (seat, displaced) = shared.seats.take(from.ip(), connection.clone());
+        .and_then(|path| path.remote_address().ok())?;
+    let relayed = shared.options.relayed.contains(&from);
+    let source = if relayed {
+        Source::flow(&from)
+    } else {
+        from.ip().into()
+    };
+    let (seat, displaced) = shared.seats.take(source, connection.clone());
     if let Some(displaced) = displaced {
         displaced.close(close::REFUSED.into(), b"displaced");
+    }
+    // The flow ended while its hello was being seated, so [`Door::flow_ended`] may not have found it.
+    if relayed && !shared.options.relayed.contains(&from) {
+        connection.close(close::REFUSED.into(), b"relay gone");
     }
     Some(seat)
 }

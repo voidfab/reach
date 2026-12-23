@@ -1,5 +1,4 @@
-//! The relay door: a door a browser reaches away
-//! from home.
+//! The relay door: a door a browser reaches away from home.
 //!
 //! A relay is a paired device with a public address. It holds one session to the gateway's helper on
 //! `vulpine/door/1` and listens on the door's UDP ports. Whatever a browser sends there it passes on, untouched, and
@@ -16,6 +15,10 @@
 //!   larger than any UDP payload on an Ethernet path ([`PACKET_MAX`]) is refused.
 //! - **The home door knows which sessions came this way** ([`Relayed`]): the helper reaches the door from one
 //!   local address per flow, and a session from one of those addresses reports its path as `door-relay`.
+//! - **The helper says which flows carry an admitted session** ([`Frame::Admitted`]), and the relay never gives such a
+//!   flow's place to a newcomer. The door answers a first packet before it knows who sent it, so an answer alone says
+//!   nothing about a flow. A relay from before this frame would close its session on it, so a relay that reads the
+//!   frame says so first ([`Frame::reads_admitted`]), in a frame an older helper loses unread.
 //! - **The row** that may open the protocol grants `door` and nothing else ([`crate::roles`]), and needs a hardware
 //!   attestation ([`crate::attest::needs_attestation`]).
 //!
@@ -31,14 +34,18 @@ pub use crate::hop::{datagram, split, Lane, FLOW_BYTES};
 
 /// The most flows one relay session holds. The next is answered [`Frame::Gone`].
 pub const FLOWS_MAX: usize = 64;
-/// The most of those flows one source address holds: a newcomer from an address that holds this many
-/// takes the place of that address's own quietest flow, so one sender on many ports never fills the relay.
+/// The most of those flows one source holds while no session on them is admitted: a newcomer from a source that holds
+/// this many takes the place of that source's own quietest one, so one sender on many ports never fills the relay.
 pub const FLOWS_PER_SOURCE: usize = 4;
 /// A flow that carried nothing either way for this long is over, at both ends.
 pub const IDLE_MS: u64 = 60_000;
 /// A flow the home door never answered is over this soon at the relay: a stray or forged packet holds a place
 /// for seconds, not for a minute.
 pub const UNANSWERED_MS: u64 = 5_000;
+/// The flow number that is no browser's: a relay numbers its flows from 1. A packet frame of this flow is the relay's
+/// own word to the helper ([`Frame::reads_admitted`]).
+pub const RELAY_FLOW: u32 = 0;
+const READS_ADMITTED: &[u8] = b"admitted";
 /// The largest packet carried: the UDP payload of a 1,500-byte IPv4 path. A browser sends nothing larger.
 pub const PACKET_MAX: usize = 1472;
 /// The largest frame body: a kind byte, a flow number and a packet.
@@ -61,7 +68,8 @@ pub fn lane(len: usize, datagram_max: Option<usize>) -> Lane {
 #[derive(Clone, Default)]
 pub struct Relayed(Arc<Mutex<HashSet<SocketAddr>>>);
 
-fn plain(addr: &SocketAddr) -> SocketAddr {
+/// `addr`, an IPv4 address written as an IPv6 one as itself: a door on an IPv6 socket sees a loopback flow that way.
+pub fn plain(addr: &SocketAddr) -> SocketAddr {
     SocketAddr::new(addr.ip().to_canonical(), addr.port())
 }
 
@@ -102,6 +110,7 @@ impl fmt::Debug for Relayed {
 const OPEN: u8 = 1;
 const GONE: u8 = 2;
 const PACKET: u8 = 3;
+const ADMITTED: u8 = 4;
 
 /// Which of the home doors a flow is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -142,6 +151,9 @@ pub enum Frame {
     Gone { flow: u32 },
     /// Either way: one packet that did not fit a datagram.
     Packet { flow: u32, bytes: Vec<u8> },
+    /// Helper to relay, and only to a relay that sent [`Frame::reads_admitted`]: `flow` carries a session whose client
+    /// proved a paired key and was admitted (`on`), or its last one ended.
+    Admitted { flow: u32, on: bool },
 }
 
 impl fmt::Debug for Frame {
@@ -150,6 +162,7 @@ impl fmt::Debug for Frame {
             Frame::Open { flow, kind } => write!(f, "Open({flow}, {})", kind.word()),
             Frame::Gone { flow } => write!(f, "Gone({flow})"),
             Frame::Packet { flow, bytes } => write!(f, "Packet({flow}, {} bytes)", bytes.len()),
+            Frame::Admitted { flow, on } => write!(f, "Admitted({flow}, {on})"),
         }
     }
 }
@@ -180,6 +193,20 @@ fn flow_of(bytes: &[u8]) -> Option<(u32, &[u8])> {
 }
 
 impl Frame {
+    /// The relay's first frame on a session: it reads [`Frame::Admitted`]. It is a packet of [`RELAY_FLOW`], a flow
+    /// never opened, which a helper that does not know the word loses like any packet of a flow it does not hold.
+    pub fn reads_admitted() -> Frame {
+        Frame::Packet {
+            flow: RELAY_FLOW,
+            bytes: READS_ADMITTED.to_vec(),
+        }
+    }
+
+    /// Whether this is [`Frame::reads_admitted`].
+    pub fn is_reads_admitted(&self) -> bool {
+        matches!(self, Frame::Packet { flow: RELAY_FLOW, bytes } if bytes == READS_ADMITTED)
+    }
+
     /// The frame as it is written: length, kind, fields. None for a packet that is empty or larger than
     /// [`PACKET_MAX`].
     pub fn encode(&self) -> Option<Vec<u8>> {
@@ -202,6 +229,11 @@ impl Frame {
                 body.extend_from_slice(&flow.to_be_bytes());
                 body.extend_from_slice(bytes);
             }
+            Frame::Admitted { flow, on } => {
+                body.push(ADMITTED);
+                body.extend_from_slice(&flow.to_be_bytes());
+                body.push(u8::from(*on));
+            }
         }
         let len = u16::try_from(body.len()).ok()?;
         let mut out = Vec::with_capacity(2 + body.len());
@@ -222,6 +254,8 @@ impl Frame {
                 flow,
                 bytes: bytes.to_vec(),
             }),
+            (ADMITTED, [0]) => Ok(Frame::Admitted { flow, on: false }),
+            (ADMITTED, [1]) => Ok(Frame::Admitted { flow, on: true }),
             _ => Err(RelayError::Shape),
         }
     }
@@ -264,6 +298,14 @@ mod tests {
                 },
                 vec![0, 7, 3, 0, 0, 0, 1, 9, 8],
             ),
+            (
+                Frame::Admitted { flow: 5, on: true },
+                vec![0, 6, 4, 0, 0, 0, 5, 1],
+            ),
+            (
+                Frame::Admitted { flow: 5, on: false },
+                vec![0, 6, 4, 0, 0, 0, 5, 0],
+            ),
         ];
         let mut stream = Vec::new();
         for (frame, bytes) in &frames {
@@ -293,6 +335,8 @@ mod tests {
             (vec![0, 6, 2, 0, 0, 0, 1, 0], RelayError::Shape),
             (vec![0, 5, 3, 0, 0, 0, 1], RelayError::Shape),
             (vec![0, 3, 3, 0, 0], RelayError::Shape),
+            (vec![0, 6, 4, 0, 0, 0, 1, 2], RelayError::Shape),
+            (vec![0, 5, 4, 0, 0, 0, 1], RelayError::Shape),
         ] {
             assert_eq!(Frame::take(&bytes), Err(why), "{bytes:?}");
         }
@@ -311,6 +355,30 @@ mod tests {
             bytes: Vec::new(),
         };
         assert_eq!(empty.encode(), None);
+    }
+
+    /// A helper from before `admitted` must be able to lose the relay's word unread: it is a plain packet frame, of a
+    /// flow no relay opens.
+    #[test]
+    fn the_relays_word_is_an_ordinary_packet_of_a_flow_that_is_never_opened() {
+        let word = Frame::reads_admitted();
+        assert!(word.is_reads_admitted());
+        let mut bytes = vec![0, 13, 3, 0, 0, 0, 0];
+        bytes.extend_from_slice(b"admitted");
+        assert_eq!(word.encode(), Some(bytes));
+        for other in [
+            Frame::Gone { flow: RELAY_FLOW },
+            Frame::Packet {
+                flow: 1,
+                bytes: b"admitted".to_vec(),
+            },
+            Frame::Packet {
+                flow: RELAY_FLOW,
+                bytes: b"other".to_vec(),
+            },
+        ] {
+            assert!(!other.is_reads_admitted(), "{other:?}");
+        }
     }
 
     #[test]
@@ -357,6 +425,7 @@ mod tests {
         assert!(!relayed.contains(&flow) && relayed.is_empty());
         relayed.add(&mapped);
         assert!(relayed.contains(&flow) && relayed.contains(&mapped));
+        assert_eq!(plain(&mapped), flow);
         assert!(!relayed.contains(&"127.0.0.1:50124".parse().unwrap()));
         assert_eq!(format!("{relayed:?}"), "Relayed(1 flow(s))");
         // A clone is the same set: the door holds one and the helper the other.

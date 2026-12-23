@@ -1,6 +1,5 @@
 # Security
 
-
 Reach connects a device to a home gateway it has paired with, over iroh (QUIC), from a browser through WebTransport or
 WebRTC, or on the local network. This file says what reach protects, from whom, where the code does it, and what it
 does not yet do. It is the summary of reach's threat model.
@@ -16,8 +15,9 @@ week and credit the reporter unless asked not to.
 
 The crates in this repository: `core` (the contract: protocol words, roles, grants, close codes, pairing, the accept
 rule, attestations, the door hello), `kit` (the conformance kit), `media`, `client`, `dnssd`, `webtransport`,
-`webrtc`, `iroh` (the iroh carrier, pairing store, accept gate and the gateway-side endpoint) and `nearby`. The relay
-servers and the gateway that embeds reach are not in this repository and not in scope here.
+`webrtc`, `iroh` (the iroh carrier, pairing store, accept gate and the gateway-side endpoint), `nearby`, `cli` (the
+`vulpine-reach` program) and `door-relay` (the relay door and its program). iroh relays, push relays and the gateway
+that embeds reach are not in this repository and not in scope here.
 
 ## What reach protects
 
@@ -80,18 +80,37 @@ servers and the gateway that embeds reach are not in this repository and not in 
 
 These are open and tracked; each is rated low or medium for a home deployment.
 
-- No concurrency cap on the open-to-any pairing protocol, the doors' unauthenticated hello permits, or the door relay's
-  flows per source: an unpaired sender can hold them for their timeouts (denial of service, not admission).
+- No concurrency cap on the open-to-any pairing protocol, and a door waits on 64 unproven hellos at once. One address
+  that dials the door holds at most four of them; one that comes through a relay holds at most 16, four on each of
+  its four flows. An unpaired sender, on many addresses for a door, can hold them all for their timeouts (denial of
+  service, not admission).
+- The door relay has 64 places. A session the gateway admitted keeps its place, and one source (an IPv4 address or an
+  IPv6 /64) opens at most four of the others. A sender on many source addresses, forged ones included, can still take
+  the places that are left for as long as it sends, so that a browser not yet admitted, or one that is pairing, does
+  not get through; four forged ports of one victim's address are enough to end that victim's flow before it is
+  admitted; and a paired device can hold every place. The gateway's word that a session was admitted takes a moment to
+  reach the relay (up to about a second after a WebTransport session changes its address), and until then its flow can
+  still lose its place. New flows, and packets too large for a datagram, wait in two bounded queues. A flow that is
+  not admitted has at most four entries waiting in each and its source at most 16, so one source fills neither;
+  several can, and then newcomers and the large packets of flows not admitted are dropped. An admitted flow has a
+  share of its own, and packets that fit a datagram never wait, though all flows share the relay's link. Flow numbers
+  are 32 bits and never reused in a session, so after 2^32 new flows the relay's session ends once, with every
+  session it carries, and is dialed again. Rate-limit the relay's two UDP ports in front of it.
+- A WebRTC session through a relay ends when the browser's address changes (its NAT gives it a new port, or it moves
+  to another network): the relay sees a new flow, the old one goes quiet, and the door closes the session with it. The
+  browser dials again. A WebTransport session moves to its new flow.
 - The relay URL check accepts user info (`https://user:pass@host`).
 - Per-key caps exist for bridges, MCP and brain sessions but not for every protocol (agent sessions, voice).
 - The browser doors' WebRTC ICE password is public by design; DTLS keeps the session confidential, but a known
   username fragment can move the path.
 - DNS-SD browsing is bounded in what it keeps but not in how long a flood of unresolvable hosts can stretch it.
 - Attestations are checked against the pins at pairing, not again at each connection.
-- `unsafe_code` is forbidden in six of the nine crates (`core`, `kit`, `media`, `client`, `webtransport`,
-  `webrtc`). The other three use it: `dnssd` and `nearby` call the system's DNS-SD through FFI, and `iroh` makes one
-  `getifaddrs` call (its tests also call `getrlimit` and `setrlimit`). Miri has not been run on them.
-- The plain key file is the default; sealing the key under hardware is opt-in.
+- `unsafe_code` is forbidden in eight of the eleven crates (`core`, `kit`, `media`, `client`, `webtransport`,
+  `webrtc`, `cli`, `door-relay`). The other three use it: `dnssd` and `nearby` call the system's DNS-SD through FFI,
+  and `iroh` makes one `getifaddrs` call (its tests also call `getrlimit` and `setrlimit`). Miri has not been run on
+  them.
+- `serve` wants its key sealed under hardware unless `key_custody = "file"`; the keys of clients, agent signers and door
+  relays are always owner-only files.
 
 ## Dependencies
 

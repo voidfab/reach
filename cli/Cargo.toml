@@ -1,0 +1,70 @@
+[package]
+name = "reach_helper"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.91"
+publish = false
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/voidfab/reach"
+description = "The vulpine-reach helper: the binary, its relay door glue, the browser doors and the Info.plist link step, over the reach_iroh library"
+
+# What the reach_iroh carrier leaves out: the `vulpine-reach` program and its command line, the relay door's side of
+# `vulpine/door/1`, the WebTransport and WebRTC doors the helper serves for browsers, and the Info.plist the program
+# links on macOS.
+[lib]
+name = "reach_helper"
+path = "src/lib.rs"
+
+[[bin]]
+name = "vulpine-reach"
+path = "src/bin/vulpine_reach.rs"
+
+[dependencies]
+# The carrier library, by path. Default features off: this crate's own `blobs`, `piv` and `voice` turn them on.
+reach_iroh = { path = "../iroh", default-features = false }
+reach_core = { path = "../core", features = ["attest", "session"] }
+# The relay door as its own component: the helper's side of `vulpine/door/1` shares its session code, and
+# `vulpine-reach door relay` runs it.
+reach_door_relay = { path = "../door-relay" }
+# Feature `door` only: the WebTransport door the helper serves for browsers.
+reach_webtransport = { path = "../webtransport", optional = true }
+# Feature `door` only: the WebRTC door, for a browser with no WebTransport.
+reach_webrtc = { path = "../webrtc", optional = true }
+# The pins are the library's (`=1.7.0`, `=0.103.1`): the same versions.
+iroh = { version = "=1.7.0", default-features = false, features = ["tls-ring-ml-kem", "unstable-custom-transports"] }
+iroh-blobs = { version = "=0.103.1", default-features = false, features = ["fs-store"], optional = true }
+tokio = { version = "1.54", features = ["io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[features]
+# Every endpoint binds IPv4 loopback only. Never on in a product build: the self dev-dependency below
+# turns it on for this crate's own tests.
+loopback-only = ["reach_iroh/loopback-only", "reach_door_relay/loopback-only"]
+# Every vulpine-reach build has `blobs share|fetch` and the `yk-piv` sealer.
+default = ["blobs", "piv"]
+blobs = ["reach_iroh/blobs", "dep:iroh-blobs"]
+piv = ["reach_iroh/piv"]
+# The Opus codec, the helper's gateway bridge and the client relay's media leg.
+voice = ["reach_iroh/voice"]
+# `[reach] doors = ["webtransport", "webrtc"]`, the doors a browser dials (`door::Doors`). A helper built without it
+# refuses to start when `doors` lists a door.
+door = ["dep:reach_webtransport", "dep:reach_webrtc"]
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+
+[dev-dependencies]
+# This crate's own tests bind loopback only (the self dev-dependency turns the feature on for `cargo
+# test`, and with it the library's and the relay crate's).
+reach_helper = { path = ".", features = ["loopback-only"] }
+reach_iroh = { path = "../iroh", default-features = false, features = ["loopback-only"] }
+iroh = { version = "=1.7.0", default-features = false, features = ["tls-ring-ml-kem", "test-utils", "unstable-custom-transports"] }
+ring = "0.17.14"
+tokio-tungstenite = "0.30"
+futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }

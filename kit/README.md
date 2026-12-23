@@ -1,6 +1,5 @@
 # reach_kit
 
-
 The reach conformance kit: the rules every reach carrier and door passes, an in-memory carrier for protocol tests,
 and a seeded fault model. No runtime, no network code.
 

@@ -1,10 +1,13 @@
 # reach
 
-
 Reach connects a device to a home gateway it has paired with: over iroh (QUIC, hole-punched, with a relay when no
 direct path forms), from a browser through a WebTransport or WebRTC door, or on the local network. Every route ends
 at the same accept rule: a key is admitted only when it is paired and its row grants the protocol it opens, and that
 is decided before a byte of the protocol is read.
+
+Two programs come with it: `vulpine-reach` (in `cli`), which serves a machine and dials it from the ones you paired,
+and `vulpine-door-relay` (in `door-relay`), which lets a browser in through a machine with a public address.
+The README in the `cli` folder starts with a session on one machine.
 
 The library is one contract and the adapters built on it. The contract crate names no socket, no async runtime and
 no carrier, so a protocol written against its `Session` seam runs unchanged over iroh, through a door, or over the
@@ -23,6 +26,11 @@ kit's in-memory carrier in a test.
 | `reach_webrtc` | the WebRTC door: data channels over ICE-lite, DTLS and SCTP on one UDP port, with no signaling server |
 | `reach_iroh` | the iroh carrier: the route, pairing and the paired list, the accept gate, the gateway-side endpoint that serves paired protocols, key custody, delegated agent keys, presence, forwarding through a paired device, discovery and the voice protocol |
 | `reach_nearby` | gateways nearby: the DNS-SD record a gateway advertises, the browse that lists it, and the one-use pairing request an owner approves with a short code |
+| `reach_helper` | the `vulpine-reach` program: serve, invite, pair, open, forward, key custody and the rest, with the browser doors (feature `door`) and the relay door's gateway side |
+| `reach_door_relay` | the relay door and its program `vulpine-door-relay`: it passes a browser's sealed packets to the gateway it is paired with |
+
+The crates without a program use the names `REACH_*`, `~/.local/state/reach` and `~/.config/reach/reach.toml` unless the
+program that embeds them sets others (`reach_iroh::names::set`). `vulpine-reach` sets vulpine's.
 
 ## Rules
 

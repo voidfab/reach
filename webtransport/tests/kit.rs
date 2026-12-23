@@ -5,12 +5,14 @@
 //! Nothing leaves the machine: the door binds 127.0.0.1 on a port the system picks.
 
 use std::collections::HashSet;
+use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use reach_core::accept::Admission;
 use reach_core::door::{self, proof, Answer, Challenge, Verdict};
+use reach_core::door_relay::Relayed;
 use reach_core::session::{BoxFuture, Ended, Listener, Route, Session};
 use reach_core::{close, PeerId};
 use reach_kit::{Carrier, Client, GRANTED, UNGRANTED};
@@ -63,6 +65,20 @@ fn signer(key: &Key) -> Sign {
     Arc::new(move |statement| pair.sign(statement).as_ref().to_vec())
 }
 
+/// The door sends its verdict before it counts the session, so a client can be connected a moment before the count.
+async fn door_has_admitted(door: &Door, want: u64) {
+    let counted = tokio::time::timeout(Duration::from_secs(5), async {
+        while door.admitted() != want {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    });
+    assert!(
+        counted.await.is_ok(),
+        "the door admitted {}, not {want}",
+        door.admitted()
+    );
+}
+
 struct DoorCarrier {
     door: Door,
     paired: Arc<Paired>,
@@ -99,6 +115,12 @@ impl DoorCarrier {
             signer(key),
         )
         .unwrap()
+    }
+
+    fn pair(&self, seed: u8) -> Key {
+        let key = key(seed);
+        self.paired.0.lock().unwrap().insert(key.peer);
+        key
     }
 
     fn client(&self, paired: bool) -> Client {
@@ -441,7 +463,7 @@ async fn silent_sessions_from_one_source_never_starve_an_honest_client() {
     .await
     .expect("the honest client is admitted within 5 s")
     .expect("the honest client is admitted");
-    assert_eq!(carrier.door.admitted(), 1);
+    door_has_admitted(&carrier.door, 1).await;
     let other = key(83);
     carrier.paired.0.lock().unwrap().insert(other.peer);
     let second = tokio::time::timeout(
@@ -451,7 +473,7 @@ async fn silent_sessions_from_one_source_never_starve_an_honest_client() {
     .await
     .expect("a second honest client within 5 s")
     .expect("a second honest client");
-    assert_eq!(carrier.door.admitted(), 2);
+    door_has_admitted(&carrier.door, 2).await;
     // The sender holds a few hellos at most: the rest of its sessions were closed to make room.
     let mut open = 0;
     for session in &silent {
@@ -465,4 +487,238 @@ async fn silent_sessions_from_one_source_never_starve_an_honest_client() {
     assert!(open <= 4, "{open} silent sessions still hold a hello");
     session.close(close::DONE, b"done");
     second.close(close::DONE, b"done");
+}
+
+/// What stands between a relay and the door: a client dials `near`, and its packets reach the door from one local
+/// address, the flow's, until [`Flow::moves`] gives it another, as a changed NAT mapping does.
+struct Flow {
+    near: SocketAddr,
+    door: SocketAddr,
+    socket: Arc<tokio::net::UdpSocket>,
+    out: Arc<Mutex<Arc<tokio::net::UdpSocket>>>,
+    client: Arc<Mutex<Option<SocketAddr>>>,
+}
+
+impl Flow {
+    async fn open(door: SocketAddr, relayed: &Relayed) -> Flow {
+        let any = SocketAddr::from(([127, 0, 0, 1], 0));
+        let socket = Arc::new(tokio::net::UdpSocket::bind(any).await.unwrap());
+        let out = Arc::new(tokio::net::UdpSocket::bind(any).await.unwrap());
+        relayed.add(&out.local_addr().unwrap());
+        let flow = Flow {
+            near: socket.local_addr().unwrap(),
+            door,
+            socket,
+            out: Arc::new(Mutex::new(Arc::clone(&out))),
+            client: Arc::default(),
+        };
+        flow.answers(out);
+        let (socket, client, out) = (
+            Arc::clone(&flow.socket),
+            Arc::clone(&flow.client),
+            Arc::clone(&flow.out),
+        );
+        tokio::spawn(async move {
+            let mut buf = vec![0u8; 2048];
+            while let Ok((n, from)) = socket.recv_from(&mut buf).await {
+                *client.lock().unwrap() = Some(from);
+                let out = Arc::clone(&out.lock().unwrap());
+                let _sent = out.send_to(&buf[..n], door).await;
+            }
+        });
+        flow
+    }
+
+    fn answers(&self, out: Arc<tokio::net::UdpSocket>) {
+        let (socket, client) = (Arc::clone(&self.socket), Arc::clone(&self.client));
+        tokio::spawn(async move {
+            let mut buf = vec![0u8; 2048];
+            while let Ok((n, _)) = out.recv_from(&mut buf).await {
+                let to = *client.lock().unwrap();
+                if let Some(to) = to {
+                    let _sent = socket.send_to(&buf[..n], to).await;
+                }
+            }
+        });
+    }
+
+    /// The address the door sees now.
+    fn outer(&self) -> SocketAddr {
+        self.out.lock().unwrap().local_addr().unwrap()
+    }
+
+    /// The client's packets come from a new address from now on.
+    async fn moves(&self, relayed: &Relayed) {
+        let any = SocketAddr::from(([127, 0, 0, 1], 0));
+        let out = Arc::new(tokio::net::UdpSocket::bind(any).await.unwrap());
+        relayed.add(&out.local_addr().unwrap());
+        assert_eq!(self.door.ip(), out.local_addr().unwrap().ip());
+        self.answers(Arc::clone(&out));
+        *self.out.lock().unwrap() = out;
+    }
+
+    /// `count` sessions from one client address that never answer the hello.
+    async fn silent(
+        &self,
+        door: &Door,
+        count: usize,
+    ) -> (web_transport_noq::Client, Vec<web_transport_noq::Session>) {
+        let client = web_transport_noq::ClientBuilder::new()
+            .with_server_certificate_hashes(vec![door.fingerprint().to_vec()])
+            .unwrap();
+        let url: url::Url = format!("https://{}{}", self.near, reach_webtransport::PATH)
+            .parse()
+            .unwrap();
+        let mut held = Vec::new();
+        for _ in 0..count {
+            let dialed =
+                tokio::time::timeout(Duration::from_secs(5), client.connect(url.clone())).await;
+            if let Ok(Ok(session)) = dialed {
+                held.push(session);
+            }
+        }
+        (client, held)
+    }
+}
+
+/// A door a relay feeds, with the helper's minute-long hello wait.
+fn relayed_door() -> (DoorCarrier, Relayed) {
+    let relayed = Relayed::default();
+    let cert = DoorCert::generate(&["127.0.0.1"], now()).unwrap();
+    let paired = Arc::new(Paired::default());
+    let mut options = DoorOptions::serving(&[GRANTED]);
+    options.hello_timeout = Duration::from_secs(60);
+    options.relayed = relayed.clone();
+    let any = "127.0.0.1:0".parse().unwrap();
+    let door = Door::bind(any, &cert, paired.clone(), options).unwrap();
+    let port = door.local_addr().unwrap().port();
+    let carrier = DoorCarrier {
+        door,
+        paired,
+        url: format!("https://127.0.0.1:{port}{}", reach_webtransport::PATH),
+        next: AtomicU8::new(1),
+    };
+    (carrier, relayed)
+}
+
+async fn still_open(sessions: &[web_transport_noq::Session]) -> usize {
+    let mut open = 0;
+    for session in sessions {
+        let wait = Duration::from_millis(20);
+        if tokio::time::timeout(wait, session.closed()).await.is_err() {
+            open += 1;
+        }
+    }
+    open
+}
+
+/// One relayed address is one flow, and QUIC carries any number of connections on it. Four such flows, all that a
+/// relay gives one source, hold sixteen hellos between them, and another client is admitted meanwhile.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn one_relayed_source_holds_sixteen_hellos_and_another_client_is_admitted() {
+    let (carrier, relayed) = relayed_door();
+    let at = carrier.door.local_addr().unwrap();
+    let first = Flow::open(at, &relayed).await;
+    let (_client, mut silent) = first.silent(&carrier.door, 64).await;
+    let honest = carrier.pair(84);
+    let session = tokio::time::timeout(
+        Duration::from_secs(5),
+        carrier.route(&honest).connect(GRANTED),
+    )
+    .await
+    .expect("another client is admitted within 5 s")
+    .expect("another client is admitted");
+    door_has_admitted(&carrier.door, 1).await;
+    let open = still_open(&silent).await;
+    assert!(open <= 4, "one flow holds {open} hellos");
+    let mut rest = Vec::new();
+    for _ in 0..3 {
+        let flow = Flow::open(at, &relayed).await;
+        let (client, held) = flow.silent(&carrier.door, 8).await;
+        silent.extend(held);
+        rest.push((flow, client));
+    }
+    let open = still_open(&silent).await;
+    assert_eq!(open, 16, "four flows of four hellos");
+    session.close(close::DONE, b"done");
+}
+
+/// A sender on new ports makes the relay end its older flows. The hellos of a flow that ended have no path left, and
+/// hold no place either.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_relayed_flow_that_ended_holds_no_hello() {
+    let (carrier, relayed) = relayed_door();
+    let at = carrier.door.local_addr().unwrap();
+    let mut gone = Vec::new();
+    for _ in 0..17 {
+        let flow = Flow::open(at, &relayed).await;
+        let held = flow.silent(&carrier.door, 4).await;
+        relayed.remove(&flow.outer());
+        assert_eq!(
+            carrier.door.flow_ended(&flow.outer()),
+            0,
+            "none is admitted"
+        );
+        gone.push((flow, held));
+    }
+    let honest = carrier.pair(85);
+    let session = tokio::time::timeout(
+        Duration::from_secs(5),
+        carrier.route(&honest).connect(GRANTED),
+    )
+    .await
+    .expect("another client is admitted within 5 s")
+    .expect("another client is admitted");
+    session.close(close::DONE, b"done");
+}
+
+/// A browser's address changes mid-session (a NAT forgot it): QUIC follows it onto a new flow, and the old flow's end
+/// closes nothing. The end of the flow it is on now does.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_session_whose_address_changed_outlives_its_first_flow() {
+    let (carrier, relayed) = relayed_door();
+    let at = carrier.door.local_addr().unwrap();
+    let flow = Flow::open(at, &relayed).await;
+    let key = carrier.pair(86);
+    let route = DoorRoute::new(
+        &format!("https://{}{}", flow.near, reach_webtransport::PATH),
+        &[carrier.door.fingerprint()],
+        GATEWAY,
+        key.peer,
+        signer(&key),
+    )
+    .unwrap();
+    let session = route.connect(GRANTED).await.unwrap();
+    let incoming = carrier.door.accept().await.unwrap();
+    let served = incoming.admit().await.unwrap();
+    let first = flow.outer();
+    assert_eq!(
+        reach_webtransport::relayed_from(served.as_ref()),
+        Some(first)
+    );
+
+    flow.moves(&relayed).await;
+    let moved = tokio::time::timeout(Duration::from_secs(10), async {
+        while reach_webtransport::relayed_from(served.as_ref()) == Some(first) {
+            let _sent = session.send_datagram(b"still here".to_vec().into());
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await;
+    relayed.remove(&first);
+    assert_eq!(
+        carrier.door.flow_ended(&first),
+        0,
+        "the session has moved on"
+    );
+    assert_eq!(carrier.door.recheck(), 0, "its flow is still carried");
+    assert!(moved.is_ok(), "the session names the flow it is on");
+    assert_eq!(
+        reach_webtransport::relayed_from(served.as_ref()),
+        Some(flow.outer())
+    );
+    assert!(session.ended().is_none());
+
+    relayed.remove(&flow.outer());
+    assert_eq!(carrier.door.flow_ended(&flow.outer()), 1);
 }

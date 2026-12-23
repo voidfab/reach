@@ -1,6 +1,5 @@
 # reach_core
 
-
 The reach contract: what every reach carrier, door and client shares, with no network code. Protocol names
 (`alpn`), roles and grants (`roles`), the service header a stream opens with (`service`), close codes (`close`),
 the paired row and its label rule (`pairing`), a key's public identity (`PeerId`), the accept rule (`accept`), the

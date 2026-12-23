@@ -134,10 +134,14 @@ pub use reach_core::pairing::{
     lockout_if_removed, valid_label, Paired, PairedRow, Refusal, MAX_LABEL,
 };
 
+#[path = "pairing_downgrade.rs"]
+mod downgrade;
 #[path = "pairing_file.rs"]
 mod file;
+
+pub use downgrade::Downgrade;
 pub use file::PAIRED_VERSION;
-use file::{parse_paired, PairedFile, PairedFileV1, PairedV1, VersionProbe};
+use file::{parse_paired, PairedFile, VersionProbe};
 
 /// A one-use invitation token: 32 random bytes. Its `Debug` is redacted.
 #[derive(Clone, PartialEq, Eq)]
@@ -680,32 +684,6 @@ impl Store {
     pub fn row_of_peer(&self, peer: &PeerId) -> Result<Option<Paired>, StoreError> {
         let id = peer.to_string();
         Ok(self.paired()?.into_iter().find(|p| p.endpoint_id == id))
-    }
-
-    /// To undo: rewrite `paired.json` as version 1, which a binary from before roles reads, keeping only `client`
-    /// rows that a
-    /// carrier key proves (a passkey row would read there as a carrier key nobody holds). Returns
-    /// how many rows were dropped. A version 1 file reads back here with today's grants, so a narrowed client widens
-    /// to them: this is the rollback, not a round trip.
-    pub fn downgrade(&self) -> Result<usize, StoreError> {
-        let _lock = self.lock()?;
-        let file = self.read_paired()?;
-        // A skipped row is dropped too: a version 1 file has nowhere to keep it.
-        let before = file.rows.len() + file.skipped.len();
-        let paired: Vec<PairedV1> = file
-            .rows
-            .into_iter()
-            .filter(|p| p.role == Role::Client && p.passkey.is_none())
-            .map(|p| PairedV1 {
-                label: p.label,
-                endpoint_id: p.endpoint_id,
-                paired_at: p.paired_at,
-                last_seen: p.last_seen,
-            })
-            .collect();
-        let dropped = before - paired.len();
-        self.write_json(PAIRED_FILE, &PairedFileV1 { version: 1, paired })?;
-        Ok(dropped)
     }
 
     /// The paired list's public rows: labels and times, no keys.

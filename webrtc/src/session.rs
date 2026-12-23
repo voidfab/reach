@@ -44,9 +44,20 @@ impl Drop for Inner {
 /// A session through a WebRTC door.
 pub(crate) struct RtcSession(pub Arc<Inner>);
 
+/// The relayed flow's address `session` arrived from: None for a session dialed straight in, or one that is not a
+/// session of this door.
+pub fn relayed_from(session: &dyn Session) -> Option<std::net::SocketAddr> {
+    let session: &RtcSession = session.as_any()?.downcast_ref()?;
+    session.0.relayed
+}
+
 impl Session for RtcSession {
     fn peer(&self) -> PeerId {
         self.0.peer
+    }
+
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
     }
 
     fn alpn(&self) -> &[u8] {

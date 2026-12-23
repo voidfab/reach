@@ -3367,6 +3367,39 @@ dependencies = [
 ]
 
 [[package]]
+name = "reach_door_relay"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "iroh",
+ "reach_core",
+ "reach_door_relay",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "reach_helper"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "iroh",
+ "iroh-blobs",
+ "reach_core",
+ "reach_door_relay",
+ "reach_helper",
+ "reach_iroh",
+ "reach_webrtc",
+ "reach_webtransport",
+ "ring",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-tungstenite",
+]
+
+[[package]]
 name = "reach_iroh"
 version = "0.1.0"
 dependencies = [

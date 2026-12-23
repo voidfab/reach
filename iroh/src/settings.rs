@@ -43,6 +43,24 @@
 //! blobs = false                               # serve vulpine/blobs/1 (asset packs) and allow `blobs fetch`
 //! blobs_max_bytes = 1073741824                # the most one pack may hold, on share and on fetch (1 B-64 GiB)
 //! pq = "prefer"                               # hybrid X25519MLKEM768 first ("prefer"); "require" refuses classical
+//! helper_port = 7843                          # the helper's UDP port (the default); 0 picks a free one each start
+//! invite_direct = true                        # invitations carry this host's LAN addresses too (the default)
+//! discovery = ["dnssd"]                       # how the helper is found on the local network; default []: it is not
+//! doors = ["webtransport", "webrtc"]          # the doors served for browsers (a `door` build); default []: none
+//! door_port = 28844                           # the WebTransport door's UDP port (the default)
+//! door_rtc_port = 28845                       # the WebRTC door's UDP port (the default)
+//! door_page = "https://example.com/app"       # the page `door invite` puts its link on; unset: name it with --page
+//! door_relay = false                          # serve vulpine/door/1 to a paired relay; on a relay: let it run
+//! door_relay_host = "relay.example.com"       # the relay a door link names; unset: the link names none
+//! door_relay_port = 28844                     # that relay's WebTransport port (the default)
+//! door_relay_rtc_port = 28845                 # that relay's WebRTC port (the default)
+//! hop = false                                 # reach through a paired device: serve it, be one, or use one
+//! hold = false                                # client: `open` asks this folder's `hold` for its stream
+//! wake_sign = false                           # sign the gateway's wake requests to a hosted push relay
+//! relay_allowlist = "off"                     # keep an iroh relay's allow-list equal to the paired list: "local",
+//!                                             # "cloud", or "off" (the default)
+//! relay_access_listen = "192.0.2.10:7844"     # answer an iroh relay's access asks here; unset: off
+//! relay_access_from = "192.0.2.20"            # the only callers answered; set both or neither
 //! ```
 //!
 //! With `same_host = true` and no `helper_relay_url`, the helper serves the same host only (no relay, no IP transport)

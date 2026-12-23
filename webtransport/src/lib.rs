@@ -24,6 +24,7 @@ mod session;
 pub use cert::{CertError, CertParts, DoorCert, BACKDATE, VALIDITY};
 pub use door::{Admit, Door, DoorOptions};
 pub use route::{DoorRoute, Sign};
+pub use session::relayed_from;
 
 /// The word this route and its sessions are reported by.
 pub const ROUTE: &str = reach_core::path::route::WEBTRANSPORT;

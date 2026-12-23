@@ -1,6 +1,5 @@
 # reach_dnssd
 
-
 Reach discovery over DNS-SD: the record a reach gateway advertises on the local network, and the browse that
 lists it, through the system's own responder.
 

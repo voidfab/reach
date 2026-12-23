@@ -56,6 +56,20 @@ fn signer(key: &Key) -> Sign {
     Arc::new(move |statement| pair.sign(statement).as_ref().to_vec())
 }
 
+/// The door sends its verdict before it counts the session, so a client can be connected a moment before the count.
+async fn door_has_admitted(door: &Door, want: u64) {
+    let counted = tokio::time::timeout(Duration::from_secs(5), async {
+        while door.admitted() != want {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    });
+    assert!(
+        counted.await.is_ok(),
+        "the door admitted {}, not {want}",
+        door.admitted()
+    );
+}
+
 struct DoorCarrier {
     door: Door,
     paired: Arc<Paired>,
@@ -308,7 +322,7 @@ async fn a_signature_made_for_one_hello_is_refused_at_the_next() {
 
     // The same key with its own signature over this hello is admitted: the refusals were the proof's.
     let session = carrier.route(&key).connect(GRANTED).await.unwrap();
-    assert_eq!(carrier.door.admitted(), 1);
+    door_has_admitted(&carrier.door, 1).await;
     session.close(close::DONE, b"done");
 }
 
@@ -607,7 +621,7 @@ async fn knocks_from_one_source_never_starve_an_honest_client() {
     let session = admitted
         .expect("the honest client is admitted within 5 s")
         .expect("the honest client is admitted");
-    assert_eq!(carrier.door.admitted(), 1);
+    door_has_admitted(&carrier.door, 1).await;
     // A second paired client is admitted as well: the knocks hold no place an honest hello needs.
     let other = carrier.pair(81);
     let second = tokio::time::timeout(
@@ -617,8 +631,61 @@ async fn knocks_from_one_source_never_starve_an_honest_client() {
     .await
     .expect("a second honest client within 5 s")
     .expect("a second honest client");
-    assert_eq!(carrier.door.admitted(), 2);
+    door_has_admitted(&carrier.door, 2).await;
     session.close(close::DONE, b"done");
     second.close(close::DONE, b"done");
     drop(knockers);
+}
+
+/// A check names its client, and each new name is a new connection, so one relayed address could knock for every hello
+/// the door has. It holds the share of one flow, and a flow that ended holds none.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn one_relayed_address_never_holds_every_hello() {
+    let relayed = reach_core::door_relay::Relayed::default();
+    let mut options = DoorOptions::serving(&[GRANTED]);
+    options.hello_timeout = Duration::from_secs(60);
+    options.ready_timeout = Duration::from_secs(60);
+    options.relayed = relayed.clone();
+    let carrier = DoorCarrier::open_with(options);
+    let flow = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    relayed.add(&flow.local_addr().unwrap());
+    for n in 0..64 {
+        let knock = silent_knock(&format!("f{n}"));
+        flow.send_to(&knock, carrier.addr).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+    let honest = carrier.pair(82);
+    let session = tokio::time::timeout(
+        Duration::from_secs(5),
+        carrier.route(&honest).connect(GRANTED),
+    )
+    .await
+    .expect("another client is admitted within 5 s")
+    .expect("another client is admitted");
+    door_has_admitted(&carrier.door, 1).await;
+
+    let mut gone = Vec::new();
+    for n in 0..17 {
+        let flow = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let local = flow.local_addr().unwrap();
+        relayed.add(&local);
+        for name in 0..4 {
+            let knock = silent_knock(&format!("g{n}x{name}"));
+            flow.send_to(&knock, carrier.addr).await.unwrap();
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        relayed.remove(&local);
+        assert_eq!(carrier.door.flow_ended(&local), 0, "none is admitted");
+        gone.push(flow);
+    }
+    let other = carrier.pair(83);
+    let second = tokio::time::timeout(
+        Duration::from_secs(5),
+        carrier.route(&other).connect(GRANTED),
+    )
+    .await
+    .expect("a client is admitted after the flows ended, within 5 s")
+    .expect("a client is admitted after the flows ended");
+    session.close(close::DONE, b"done");
+    second.close(close::DONE, b"done");
 }

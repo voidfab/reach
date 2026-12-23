@@ -1,6 +1,5 @@
 # reach_iroh
 
-
 Reach over iroh: the carrier library. It dials a gateway by its key over iroh (QUIC, hole-punched, with a relay when
 no direct path forms), pairs a device with a one-use invitation, keeps the paired list, and runs the accept rule
 before a byte of any protocol is read. A gateway's helper serves its protocols through it; a client links it through
@@ -12,7 +11,7 @@ its own reaches the endpoint through `HelperOptions::served`.
 | area | modules |
 |---|---|
 | the route and the bridge | `lib.rs` (`IrohRoute`, `Bridge`: one stream per pipe on `vulpine/ws/1`, `vulpine/relay/1`, `vulpine/quic/1`), `client.rs` (dialing, kept endpoints and addresses), `direct.rs`, `client_home.rs` (home addresses only on their own network) |
-| pairing and the accept rule | `pairing.rs` and `pairing_file.rs` (the key, invitations and the paired list as owner-only files), `helper.rs` and `gate.rs` (the accept rule that closes an unpaired key, or a row that does not grant the ALPN, before a byte; revocation that closes live connections) |
+| pairing and the accept rule | `pairing.rs`, `pairing_file.rs` and `pairing_downgrade.rs` (the key, invitations and the paired list as owner-only files, and the rollback of that list), `helper.rs` and `gate.rs` (the accept rule that closes an unpaired key, or a row that does not grant the ALPN, before a byte; revocation that closes live connections) |
 | roles and grants | re-exported from `reach_core::roles`: a role per row, grants that narrow it, services checked against the row before a dial |
 | ssh and TCP services | `forward.rs` (`vulpine/tcp/1`: one stream per TCP connection to a service on the helper's loopback allow-list; the client's `forward` listener and its `proxy`, usable as ssh's ProxyCommand) |
 | key custody | `custody.rs` (the key sealed at rest; sealing always rotates), `custody_piv.rs` (a YubiKey's PIV slot over PC/SC, macOS), `custody_se.rs` (the Secure Enclave), `attest.rs` (a hardware attestation of a new key at pairing, required for sensitive rows) |

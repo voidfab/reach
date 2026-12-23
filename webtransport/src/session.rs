@@ -1,6 +1,6 @@
 //! One WebTransport session as a [`reach_core::session::Session`], for both ends.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use reach_core::path::{via, OpenError, PathReport};
 use reach_core::session::{
@@ -106,13 +106,32 @@ pub(crate) struct Inner {
     pub(crate) peer: PeerId,
     pub(crate) alpn: &'static [u8],
     pub(crate) service: String,
-    /// The relayed flow's address this session arrived from, when it came in through a relay.
-    pub(crate) relayed: Option<std::net::SocketAddr>,
+    /// The last address seen of the relayed flow that carries this session, when it came in through a relay.
+    /// [`Inner::flow`] looks again.
+    pub(crate) relayed: Option<Mutex<std::net::SocketAddr>>,
     /// Closing writes the close capsule from a task, so a close called from outside the runtime still has one.
     pub(crate) runtime: Handle,
 }
 
 impl Inner {
+    /// The relayed flow that carries this session now: when the client's address changes, QUIC follows it onto a new
+    /// one. The last one seen, once the connection is over.
+    pub(crate) fn flow(&self) -> Option<std::net::SocketAddr> {
+        let mut last = self
+            .relayed
+            .as_ref()?
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let connection: &noq::Connection = &self.session;
+        let now = connection
+            .path(noq::PathId::ZERO)
+            .and_then(|path| path.remote_address().ok());
+        if let Some(now) = now {
+            *last = now;
+        }
+        Some(*last)
+    }
+
     pub(crate) fn close(&self, code: u32, reason: &[u8]) {
         let _inside = self.runtime.enter();
         self.session.close(code, reason);
@@ -123,9 +142,20 @@ impl Inner {
 #[derive(Clone)]
 pub(crate) struct WtSession(pub(crate) Arc<Inner>);
 
+/// The relayed flow's address `session` arrives from now: None for a session dialed straight in, or one that is not a
+/// session of this door.
+pub fn relayed_from(session: &dyn Session) -> Option<std::net::SocketAddr> {
+    let session: &WtSession = session.as_any()?.downcast_ref()?;
+    session.0.flow()
+}
+
 impl Session for WtSession {
     fn peer(&self) -> PeerId {
         self.0.peer
+    }
+
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
     }
 
     fn alpn(&self) -> &[u8] {

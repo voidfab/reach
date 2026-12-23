@@ -1,6 +1,5 @@
 # reach_nearby
 
-
 Gateways nearby: the DNS-SD record a gateway advertises on the home network, the browse that lists it, and the
 one-use pairing request an owner approves with a short code.
 

@@ -1,6 +1,5 @@
 # reach_webrtc
 
-
 Reach's WebRTC door: the way in for a browser that has no WebTransport, over data channels, with no signaling
 server. The door hello is `reach_core::door`; the frames on the reliable channel are `reach_core::door_rtc`.
 
@@ -44,6 +43,14 @@ can reach the door's address: the LAN, or a published port.
 - No key, address, host name or proof is formatted into an error or a `Debug`.
 - A panic inside the WebRTC stack while it handles one connection's packet ends that connection, never the door.
 - It needs a tokio runtime: `Door::bind` and a route's dials are called inside one.
+
+## Limits
+
+A client's first check makes a connection before anything proves that the sender is at its address, so a flood of
+forged checks costs the door work. On one release build on Linux, honest clients were still admitted in 1 to 6 ms
+beside 1,000 false checks a second; at 3,000 a second most of them timed out. The seats a door keeps per source do
+not stop this, because a source address can be forged. Put a rate limit on the UDP port in front of a door that the
+internet can reach.
 
 ## Dependencies
 
